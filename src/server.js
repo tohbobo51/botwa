@@ -40,21 +40,22 @@ app.all('/chat', (req, res) => {
 });
 
 
-// ── Midtrans Webhook Endpoint ──────────────────────────────────────────────
-app.use('/midtrans/webhook', express.json());
-app.post('/midtrans/webhook', async (req, res) => {
+// ── DOKU SNAP QRIS Webhook Endpoint ─────────────────────────────────────
+app.use('/doku/webhook', express.json());
+app.post('/doku/webhook', async (req, res) => {
   try {
-    const notif = req.body;
-    const { order_id, transaction_status, fraud_status, gross_amount, signature_key, status_code } = notif;
-    // Forward ke handler global yang di-set oleh bot
-    if (typeof global.midtransWebhookHandler === 'function') {
-      await global.midtransWebhookHandler({ orderId: order_id, status: transaction_status, fraudStatus: fraud_status, grossAmount: gross_amount, signatureKey: signature_key, statusCode: status_code });
+    if (typeof global.dokuWebhookHandler !== 'function') {
+      return res.status(503).json({ responseCode: '5035600', responseMessage: 'Payment handler is not ready' });
     }
-    res.status(200).json({ status: 'OK' });
+    await global.dokuWebhookHandler({
+      notification: req.body,
+      partnerId: req.get('X-PARTNER-ID')
+    });
+    res.status(200).json({ responseCode: '2005600', responseMessage: 'Successful' });
   } catch (err) {
-    console.error('[Midtrans Webhook Error]', err.message);
-    res.status(500).json({ status: 'ERROR', message: err.message });
+    console.error('[DOKU Webhook Error]', err.message);
+    const status = err.status === 401 ? 401 : 500;
+    res.status(status).json({ responseCode: status === 401 ? '4015600' : '5005600', responseMessage: 'Unable to verify or process notification' });
   }
 });
 
-export { app, server, PORT };

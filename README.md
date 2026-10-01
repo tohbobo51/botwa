@@ -99,6 +99,26 @@ Scan the QR Code or use Pairing Code, and the bot is ready to use.
 
 ---
 
+## 💳 Pembayaran Turnamen via DOKU QRIS
+
+Mode pembayaran otomatis memakai DOKU SNAP QRIS. Kredensial dibaca dari environment server dan tidak disimpan di WhatsApp atau repository.
+
+Atur environment variables berikut di hosting:
+
+- DOKU_CLIENT_ID
+- DOKU_PRIVATE_KEY (private key RSA PEM yang terdaftar di DOKU; simpan newline dengan benar)
+- DOKU_CLIENT_SECRET
+- DOKU_MERCHANT_ID
+- DOKU_TERMINAL_ID
+- DOKU_POSTAL_CODE (5 digit)
+- DOKU_ENV=sandbox untuk pengujian atau production untuk transaksi live (default: production)
+
+Pastikan server dapat menerima koneksi HTTPS publik, lalu daftarkan URL notifikasi DOKU: https://domain-kamu/doku/webhook. Setelah bot dimulai ulang, gunakan .setdoku untuk memeriksa konfigurasi, .setmode auto untuk mengaktifkan QRIS otomatis, dan .infomode untuk melihat status. Untuk mematikan otomatisasi, gunakan .setmode manual.
+
+Uji transaksi di sandbox DOKU terlebih dahulu sebelum memakai kredensial production.
+
+---
+
 ## 🌐 API Integration
 
 This bot is fully integrated with the **Naze API Service**:

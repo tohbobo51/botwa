@@ -20,6 +20,7 @@ import { parsePhoneNumber } from 'awesome-phonenumber';
 import WAConnection, { useMultiFileAuthState, Browsers, DisconnectReason, makeCacheableSignalKeyStore, fetchLatestWaWebVersion, jidNormalizedUser } from 'baileys';
 
 import { app, server, PORT } from './src/server.js';
+import { isDokuConfigured } from './src/doku.js';
 import { dataBase, cmdDel, checkStatus } from './src/database.js';
 import { assertInstalled, customHttpsAgent } from './lib/function.js';
 import { GroupParticipantsUpdate, MessagesUpsert, Solving } from './src/message.js';
@@ -357,16 +358,16 @@ async function startNazeBot() {
 					const _pmSet = global.db?.set?.[botNumber];
 					if (!_pmSet) return;
 					const _curMode = _pmSet.paymentMode || 'manual';
-					const _midKey = _pmSet.midtransKey || '';
-					const _modeLabel = _curMode === 'auto' ? `✅ OTOMATIS (Midtrans)` : `🔧 MANUAL (verifikasi admin)`;
-					const _keyStatus = _midKey ? `✅ Midtrans key sudah diset` : `⚠️ Midtrans key belum diset`;
+					const _dokuStatus = isDokuConfigured() ? '✅ Kredensial DOKU sudah diatur' : '⚠️ Kredensial DOKU belum lengkap';
+					const _modeLabel = _curMode === 'auto' ? `✅ OTOMATIS (DOKU QRIS)` : `🔧 MANUAL (verifikasi admin)`;
+					const _keyStatus = _dokuStatus;
 					const _pm11 = new Intl.NumberFormat('id-ID').format(_pmSet.slotPrice?.['11'] || 10000);
 					const _pm33 = new Intl.NumberFormat('id-ID').format(_pmSet.slotPrice?.['33'] || 10000);
 					const _pm44 = new Intl.NumberFormat('id-ID').format(_pmSet.slotPrice?.['44'] || 10000);
 					for (const ownerId of global.owner) {
 						const ownerJid = ownerId + '@s.whatsapp.net';
 						await naze.sendMessage(ownerJid, {
-							text: `━━━━━━━━━━━━━━━━━━━━━\n🤖 *BOT TOURNAMENT ONLINE!*\n━━━━━━━━━━━━━━━━━━━━━\n\n📋 *Mode Pembayaran Saat Ini:*\n${_modeLabel}\n${_keyStatus}\n\n💰 *Harga Slot:*\n• Slot 11: Rp ${_pm11}\n• Slot 33: Rp ${_pm33}\n• Slot 44: Rp ${_pm44}\n\n*Pilih mode untuk sesi ini:*\n\n1️⃣  Ketik *.setmode manual* — Mode manual (admin verifikasi bukti TF)\n2️⃣  Ketik *.setmode auto* — Mode otomatis (QRIS Midtrans, langsung masuk grup)\n\n_Untuk set harga: .setharga [slot] [nominal]_\n_Contoh: .setharga 11 15000_\n_Untuk set Midtrans key: .setmtkey [server_key]_\n━━━━━━━━━━━━━━━━━━━━━`
+							text: `━━━━━━━━━━━━━━━━━━━━━\n🤖 *BOT TOURNAMENT ONLINE!*\n━━━━━━━━━━━━━━━━━━━━━\n\n📋 *Mode Pembayaran Saat Ini:*\n${_modeLabel}\n${_keyStatus}\n\n💰 *Harga Slot:*\n• Slot 11: Rp ${_pm11}\n• Slot 33: Rp ${_pm33}\n• Slot 44: Rp ${_pm44}\n\n*Pilih mode untuk sesi ini:*\n\n1️⃣  Ketik *.setmode manual* — Mode manual (admin verifikasi bukti TF)\n2️⃣  Ketik *.setmode auto* — Mode otomatis (QRIS DOKU, langsung masuk grup)\n\n_Untuk set harga: .setharga [slot] [nominal]_\n_Contoh: .setharga 11 15000_\n_Untuk petunjuk konfigurasi DOKU: .setdoku_\n━━━━━━━━━━━━━━━━━━━━━`
 						}).catch(() => {});
 					}
 				} catch (_eStart) {

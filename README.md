@@ -111,6 +111,7 @@ Buka **Panel Pterodactyl → server bot → Startup / Variables** (atau **Startu
 |---|---|
 | `MIDTRANS_SERVER_KEY` | Server Key dari akun Midtrans dan environment yang dipakai. Rahasiakan; jangan commit/kirim via WhatsApp. |
 | `MIDTRANS_MODE` | `sandbox` untuk pengujian, `production` untuk transaksi live. |
+| `BOTWA_WEBHOOK_TOKEN` | Secret acak untuk autentikasi permintaan pendaftaran dari website; samakan nilainya dengan variable di Vercel. |
 | `PORT` | Gunakan port alokasi Pterodactyl; biarkan panel mengisi nilainya. |
 
 Jika egg/panel Anda hanya menyediakan **Git Repo Address** dan tidak menyediakan variable Midtrans, gunakan file lokal: salin `.env.example` menjadi `.env` di folder utama bot (sejajar dengan `package.json`), lalu isi `MIDTRANS_SERVER_KEY` dan `MIDTRANS_MODE` di `.env`. `dotenv` sudah dimuat oleh aplikasi. Jangan isi `.env` ke GitHub; `.gitignore` mengecualikannya. Biarkan `PORT` kosong jika Pterodactyl menyuntikkan port alokasi. Setelah mengedit file, restart bot.
@@ -129,6 +130,8 @@ Gunakan image/egg Node.js versi 20 atau lebih baru. Startup command proyek adala
 `.setmode auto` membuat QRIS dinamis; peserta diproses setelah notifikasi pembayaran sukses tervalidasi. `.setmode manual` menampilkan QRIS statis (`src/media/qris.jpg`), contoh bukti (`src/media/contoh_tf.jpg`), lalu meminta gambar bukti dan nama pengirim. Admin membalas `acc` atau `tolak` **dengan reply ke bukti** di monitor group. Bila QRIS Midtrans gagal dibuat saat mode auto, bot beralih ke alur bukti manual. Tombol `.adminmenu` hanya untuk owner dan menyediakan panel singkat untuk pembayaran, monitor BR/CS, serta status; command lama tetap tersedia. Uji seluruh jalur di sandbox sebelum mengganti ke production.
 
 Pembayaran website Hitung Point memakai integrasi Midtrans yang terpisah: variable situs disetel di **Vercel → Project → Settings → Environment Variables**, bukan di Pterodactyl. URL callback website ialah `https://warungft.my.id/api/midtrans/notification`; URL callback bot WhatsApp ialah `/midtrans/webhook` pada domain bot.
+
+Jembatan pendaftaran website ke bot adalah alur terpisah dari callback Midtrans. Di Vercel, set `BOTWA_WEBHOOK_URL=https://DOMAIN-BOT/api/web/registration` dan `BOTWA_WEBHOOK_TOKEN` dengan nilai identik pada `.env` bot Pterodactyl. Buat token acak panjang, jangan commit ke GitHub, lalu restart bot dan redeploy Vercel. Setelah admin/otomasi website menerima pendaftaran yang telah dibayar, website mengirim data peserta ke endpoint bot. Untuk setiap jadwal, owner tetap perlu menautkan grup WhatsApp yang benar dengan `.webslot [SCHEDULE_ID] [BR|CS]` di dalam grup tersebut.
 
 ## 🌐 API Integration
 

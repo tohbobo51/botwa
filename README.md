@@ -113,6 +113,8 @@ Buka **Panel Pterodactyl → server bot → Startup / Variables** (atau **Startu
 | `MIDTRANS_MODE` | `sandbox` untuk pengujian, `production` untuk transaksi live. |
 | `PORT` | Gunakan port alokasi Pterodactyl; biarkan panel mengisi nilainya. |
 
+Jika egg/panel Anda hanya menyediakan **Git Repo Address** dan tidak menyediakan variable Midtrans, gunakan file lokal: salin `.env.example` menjadi `.env` di folder utama bot (sejajar dengan `package.json`), lalu isi `MIDTRANS_SERVER_KEY` dan `MIDTRANS_MODE` di `.env`. `dotenv` sudah dimuat oleh aplikasi. Jangan isi `.env` ke GitHub; `.gitignore` mengecualikannya. Biarkan `PORT` kosong jika Pterodactyl menyuntikkan port alokasi. Setelah mengedit file, restart bot.
+
 Gunakan image/egg Node.js versi 20 atau lebih baru. Startup command proyek adalah `npm start` (menjalankan `start.js`). Pastikan server mendapat alokasi port yang berjalan dan domain publik ber-HTTPS/reverse proxy mengarah ke port HTTP bot. Midtrans tidak dapat mengakses alamat panel internal atau endpoint HTTP biasa.
 
 ### Pasang webhook dan mode

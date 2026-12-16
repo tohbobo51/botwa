@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import './settings.js';
 import fs from 'fs';
 import os from 'os';

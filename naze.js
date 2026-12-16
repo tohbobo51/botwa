@@ -41,7 +41,7 @@ import { JadiBot, StopJadiBot, ListJadiBot } from './src/jadibot.js';
 import { cmdAdd, cmdAddHit, addExpired, getPosition, getExpired, getStatus, checkStatus, getAllExpired, checkExpired } from './src/database.js';
 import { rdGame, iGame, tGame, gameSlot, gameCasinoSolo, gameSamgongSolo, gameMerampok, gameBegal, daily, buy, setLimit, addLimit, addMoney, setMoney, transfer, Blackjack, SnakeLadder } from './lib/game.js';
 import { toBuffer } from 'qrcode';
-import { createQrisOrder, checkQrisOrderStatus, isDokuConfigured } from './src/doku.js';
+import { createQrisOrder, isMidtransConfigured, verifyMidtransNotification, amountMatches } from './src/midtrans.js';
 import { linkWebSession, setWebMonitor, startBrTimer } from './src/web-slots.js';
 import { getRandom, getBuffer, fetchJson, runtime, clockString, sleep, isUrl, formatDate, formatp, generateProfilePicture, errorCache, normalize, runUpdate, updateSettings, parseMention, fixBytes, similarity, pickRandom, encodeToLetters, tarBackup } from './lib/function.js';
 
@@ -109,44 +109,44 @@ const naze = async (naze, m, msg, store) => {
 	if (!set.tournamentGroups) set.tournamentGroups = [];
 	if (set.tournamentOpen === undefined) set.tournamentOpen = true;
 	if (!set.slotOpen) set.slotOpen = { '11': true, '33': true, '44': true };
-	// Mode pembayaran: manual atau otomatis via DOKU SNAP QRIS
+	// Mode pembayaran: manual atau otomatis via Midtrans QRIS
 	if (!set.paymentMode) set.paymentMode = 'manual';
 	if (!set.slotPrice) set.slotPrice = { '11': 10000, '33': 10000, '44': 10000 };
 	if (!db.game.autoPayOrders) db.game.autoPayOrders = {};
 
-  // DOKU callback hanya pemicu; status dan nominal selalu dikonfirmasi ke API DOKU.
-  if (!global._dokuHandlerSet) {
-    global._dokuHandlerSet = true;
-    global.dokuWebhookHandler = async ({ notification, partnerId }) => {
+  // Midtrans mengirim notifikasi bertanda tangan; validasi signature, nominal, dan order sebelum memproses pembayaran.
+  if (!global._midtransHandlerSet) {
+    global._midtransHandlerSet = true;
+    global.midtransWebhookHandler = async ({ notification }) => {
       try {
-        if (String(partnerId || '') !== String(process.env.DOKU_CLIENT_ID || '')) {
-          throw Object.assign(new Error('[DOKU] X-PARTNER-ID tidak cocok'), { status: 401 });
-        }
-        const orderId = notification?.originalPartnerReferenceNo;
+        if (!verifyMidtransNotification(notification)) throw Object.assign(new Error('[Midtrans] Signature notifikasi tidak valid'), { status: 401 });
+        const orderId = notification?.order_id;
         const order = db.game.autoPayOrders?.[orderId];
         if (!order || order.status !== 'pending') return;
-        if (String(notification?.latestTransactionStatus || '').trim() !== '00') return;
-        const dokuStatus = await checkQrisOrderStatus({ orderId, referenceNo: order.dokuReferenceNo });
-        if (String(dokuStatus?.latestTransactionStatus || '').trim() !== '00') return;
-        const paidAmount = Number.parseFloat(dokuStatus?.amount?.value);
-        if (!Number.isFinite(paidAmount) || Math.round(paidAmount * 100) !== Math.round(Number(order.amount) * 100)) {
-          throw new Error('[DOKU] Nominal transaksi tidak cocok untuk order ' + orderId);
+        if (!['pending', 'settlement', 'capture', 'expire', 'deny', 'cancel'].includes(String(notification?.transaction_status || '').toLowerCase())) return;
+        if (!amountMatches(notification?.gross_amount, order.amount)) throw new Error('[Midtrans] Nominal transaksi tidak cocok untuk order ' + orderId);
+        const txStatus = String(notification.transaction_status).toLowerCase();
+        if (notification.currency && notification.currency !== 'IDR') throw new Error('[Midtrans] Mata uang transaksi bukan IDR untuk order ' + orderId);
+        if (!(notification.status_code === '200' && (txStatus === 'settlement' || (txStatus === 'capture' && String(notification.fraud_status || '').toLowerCase() === 'accept')))) {
+          if (['expire', 'deny', 'cancel'].includes(txStatus)) { order.status = txStatus === 'expire' ? 'expired' : 'failed'; order.updatedAt = Date.now(); if (typeof global.persistBotData === 'function') await global.persistBotData(); }
+          return;
         }
         order.status = 'paid';
         const { autoPayProcessJoin } = await import('./naze.js');
         const result = await autoPayProcessJoin({ naze, set, senderJid: order.senderJid, senderName: order.name, slot: order.pilihan, orderId });
         if (global.db?.game?.tournament?.[order.senderJid]) delete global.db.game.tournament[order.senderJid];
         if (global.tournamentTimers?.[order.senderJid]) { clearTimeout(global.tournamentTimers[order.senderJid]); delete global.tournamentTimers[order.senderJid]; }
-        const _mGrp = set.monitorGroup;
+        const _mGrp = db.game?.[order.gameMode === 'CS' ? 'webMonitorCS' : 'webMonitorBR'] || set.monitorGroup;
         if (_mGrp) {
-          const _hargaFmt = new Intl.NumberFormat('id-ID').format(paidAmount);
+          const _hargaFmt = new Intl.NumberFormat('id-ID').format(Number.parseFloat(notification.gross_amount));
           const _notifTxt = result.ok
-            ? '💰 *PEMBAYARAN OTOMATIS MASUK!*\n@' + order.senderJid.split('@')[0] + ' (' + order.name + ')\nSlot: *' + order.pilihan + '* | Rp ' + _hargaFmt + '\nGrup: *' + result.grup?.name + '* | Metode: ' + (result.method === 'direct' ? 'Langsung dimasukkan ✅' : 'Kartu undangan dikirim 📨')
+            ? '💰 *PEMBAYARAN MIDTRANS QRIS BERHASIL!*\n@' + order.senderJid.split('@')[0] + ' (' + order.name + ')\nSlot: *' + order.pilihan + '* | Rp ' + _hargaFmt + '\nGrup: *' + result.grup?.name + '* | Metode: ' + (result.method === 'direct' ? 'Langsung dimasukkan ✅' : 'Kartu undangan dikirim 📨')
             : '⚠️ Pembayaran masuk tapi gagal proses: @' + order.senderJid.split('@')[0] + '\nError: ' + result.reason + '\nTangani manual.';
           await naze.sendMessage(_mGrp, { text: _notifTxt, mentions: [order.senderJid] }).catch(() => {});
         }
+        if (typeof global.persistBotData === 'function') await global.persistBotData();
       } catch (err) {
-        console.error('[DOKU Webhook Handler Error]', err);
+        console.error('[Midtrans Webhook Handler Error]', err);
         throw err;
       }
     };
@@ -750,7 +750,7 @@ const naze = async (naze, m, msg, store) => {
 		
 		// ACC/TOLAK handler - di Grup Monitor ATAU PM owner
 		const isAccTolakPM = !m.isGroup && isCreator && m.quoted && monitorMap[m.quoted.id];
-		const isAccTolakGroup = m.isGroup && m.chat === set.monitorGroup && m.quoted && monitorMap[m.quoted.id];
+		const isAccTolakGroup = m.isGroup && [set.monitorGroup, db.game?.webMonitorBR, db.game?.webMonitorCS].filter(Boolean).includes(m.chat) && m.quoted && monitorMap[m.quoted.id];
 		if (isAccTolakGroup || isAccTolakPM) {
 			const teks = (body || '').trim().toLowerCase();
 			if (/^(acc|tolak(\s+.+)?)$/i.test(teks)) {
@@ -824,7 +824,7 @@ listMsgId: _sentList?.key?.id || null,
 					if (proofQueue.length > 0) {
 						const _nxt = proofQueue.shift();
 						db.game.activeProof = { senderJid: _nxt.senderJid, pilihan: _nxt.pilihan, name: _nxt.name };
-						const _mJid2 = set.monitorGroup;
+						const _mJid2 = db.game?.[(_nxt.gameMode || 'BR') === 'CS' ? 'webMonitorCS' : 'webMonitorBR'] || set.monitorGroup;
 						if (_mJid2 && _nxt.tmpPath && fs.existsSync(_nxt.tmpPath)) {
 							const _nxtBuf = fs.readFileSync(_nxt.tmpPath);
 							const _nxtSent = await naze.sendMessage(_mJid2, {
@@ -832,7 +832,7 @@ listMsgId: _sentList?.key?.id || null,
 								caption: `*📋 Bukti Transfer Turnamen*\nDari: @${_nxt.senderJid.split('@')[0]}\nNo: ${_nxt.senderJid.split('@')[0]}\nSlot: *${_nxt.pilihan}*\nA.n: *${_nxt.name}*\n\n_Reply pesan ini dengan *acc* atau *tolak*_`,
 								mentions: [_nxt.senderJid]
 							});
-							if (_nxtSent?.key?.id) monitorMap[_nxtSent.key.id] = { senderJid: _nxt.senderJid, pilihan: _nxt.pilihan, name: _nxt.name };
+							if (_nxtSent?.key?.id) monitorMap[_nxtSent.key.id] = { senderJid: _nxt.senderJid, pilihan: _nxt.pilihan, name: _nxt.name, gameMode: _nxt.gameMode || 'BR' };
 							if (fs.existsSync(_nxt.tmpPath)) fs.unlinkSync(_nxt.tmpPath);
 							await naze.sendMessage(_mJid2, { text: `📬 *Bukti antrian berikutnya* (sisa: ${proofQueue.length})\nDari: @${_nxt.senderJid.split('@')[0]} | Slot: *${_nxt.pilihan}* | A.n: *${_nxt.name}*`, mentions: [_nxt.senderJid] });
 						}
@@ -1063,7 +1063,7 @@ if (_wasAdded) {
 				if (proofQueue.length > 0) {
 					const _nxtA = proofQueue.shift();
 					db.game.activeProof = { senderJid: _nxtA.senderJid, pilihan: _nxtA.pilihan, name: _nxtA.name };
-					const _mJidA = set.monitorGroup;
+					const _mJidA = db.game?.[(_nxtA.gameMode || 'BR') === 'CS' ? 'webMonitorCS' : 'webMonitorBR'] || set.monitorGroup;
 					if (_mJidA && _nxtA.tmpPath && fs.existsSync(_nxtA.tmpPath)) {
 						const _nxtABuf = fs.readFileSync(_nxtA.tmpPath);
 						const _nxtASent = await naze.sendMessage(_mJidA, {
@@ -1071,7 +1071,7 @@ if (_wasAdded) {
 							caption: `*📋 Bukti Transfer Turnamen*\nDari: @${_nxtA.senderJid.split('@')[0]}\nNo: ${_nxtA.senderJid.split('@')[0]}\nSlot: *${_nxtA.pilihan}*\nA.n: *${_nxtA.name}*\n\n_Reply pesan ini dengan *acc* atau *tolak*_`,
 							mentions: [_nxtA.senderJid]
 						});
-						if (_nxtASent?.key?.id) monitorMap[_nxtASent.key.id] = { senderJid: _nxtA.senderJid, pilihan: _nxtA.pilihan, name: _nxtA.name };
+						if (_nxtASent?.key?.id) monitorMap[_nxtASent.key.id] = { senderJid: _nxtA.senderJid, pilihan: _nxtA.pilihan, name: _nxtA.name, gameMode: _nxtA.gameMode || 'BR' };
 						if (fs.existsSync(_nxtA.tmpPath)) fs.unlinkSync(_nxtA.tmpPath);
 						await naze.sendMessage(_mJidA, { text: `📬 *Bukti antrian berikutnya* (sisa: ${proofQueue.length})\nDari: @${_nxtA.senderJid.split('@')[0]} | Slot: *${_nxtA.pilihan}* | A.n: *${_nxtA.name}*`, mentions: [_nxtA.senderJid] });
 					}
@@ -1232,14 +1232,13 @@ if (_wasAdded) {
 					tournament[m.sender].name = null;
 					tournament[m.sender].time = Date.now();
 
-          // ── Mode Otomatis: generate QRIS via DOKU SNAP ──────────────────────
-          if (set.paymentMode === 'auto' && isDokuConfigured()) {
+          // ── Mode Otomatis: buat QRIS Midtrans ───────────────────────────────
+          if (set.paymentMode === 'auto' && isMidtransConfigured()) {
             try {
               const _orderId = 'TUR-' + pilihan + '-' + m.sender.split('@')[0] + '-' + Date.now();
               const _amount = set.slotPrice?.[pilihan] || 10000;
-              const _qrisData = await createQrisOrder({ orderId: _orderId, amount: _amount });
-              if (!_qrisData?.referenceNo) throw new Error('Nomor referensi DOKU tidak ditemukan');
-              const _qrisBuf = await toBuffer(_qrisData.qrContent, { type: 'png', margin: 2, errorCorrectionLevel: 'M' });
+              const _qrisData = await createQrisOrder({ orderId: _orderId, amount: _amount, name: m.pushName, phone: m.sender.split('@')[0] });
+              const _qrisBuf = _qrisData.qrBuffer;
               tournament[m.sender].orderId = _orderId;
               tournament[m.sender].state = 'waiting_auto_pay';
               db.game.autoPayOrders[_orderId] = {
@@ -1247,7 +1246,8 @@ if (_wasAdded) {
                 pilihan,
                 amount: _amount,
                 name: m.pushName || m.sender.split('@')[0],
-                dokuReferenceNo: _qrisData.referenceNo,
+                midtransTransactionId: _qrisData.transactionId,
+                gameMode: String(set.paymentGameMode || 'BR').toUpperCase() === 'CS' ? 'CS' : 'BR',
                 createdAt: Date.now(),
                 expireAt: Date.now() + 15 * 60 * 1000,
                 status: 'pending'
@@ -1255,7 +1255,7 @@ if (_wasAdded) {
               const _hargaFmt = new Intl.NumberFormat('id-ID').format(_amount);
               await naze.sendMessage(m.chat, {
                 image: _qrisBuf,
-                caption: '🏆 *PEMBAYARAN OTOMATIS DOKU*\n\nScan QRIS di atas untuk membayar *Slot ' + pilihan + '* .\n\n💰 Nominal: *Rp ' + _hargaFmt + '*\n🔖 Order ID: ' + _orderId + '\n\n⏰ *Batas waktu: 15 menit*\nSetelah bayar, kamu akan *otomatis* dimasukkan ke grup — tidak perlu kirim bukti!'
+                caption: '🏆 *PEMBAYARAN OTOMATIS MIDTRANS QRIS*\n\nScan QRIS di atas untuk membayar *Slot ' + pilihan + '* .\n\n💰 Nominal: *Rp ' + _hargaFmt + '*\n🔖 Order ID: ' + _orderId + '\n\n⏰ *Batas waktu: 15 menit*\nSetelah bayar, kamu akan *otomatis* dimasukkan ke grup — tidak perlu kirim bukti!'
               });
               if (global.tournamentTimers[m.sender]) clearTimeout(global.tournamentTimers[m.sender]);
               global.tournamentTimers[m.sender] = setTimeout(async () => {
@@ -1268,7 +1268,7 @@ if (_wasAdded) {
               }, 15 * 60 * 1000);
               return;
             } catch (_eQris) {
-              await m.reply('❌ Gagal membuat QRIS DOKU otomatis.\nError: ' + (_eQris?.message || 'Unknown error') + '\nBot beralih ke mode manual sementara.');
+              await m.reply('❌ Gagal membuat QRIS Midtrans otomatis.\nError: ' + (_eQris?.message || 'Unknown error') + '\nBot beralih ke mode manual sementara.');
             }
           }
 
@@ -1321,18 +1321,19 @@ if (_wasAdded) {
 					if (global.tournamentTimers[m.sender]) clearTimeout(global.tournamentTimers[m.sender]);
 					delete global.tournamentTimers[m.sender];
 
-					const monitorJid = set.monitorGroup;
+					const _proofMode = String(set.paymentGameMode || 'BR').toUpperCase() === 'CS' ? 'CS' : 'BR';
+					const monitorJid = db.game?.[_proofMode === 'CS' ? 'webMonitorCS' : 'webMonitorBR'] || set.monitorGroup;
 
 					// Jika ada bukti aktif yang sedang diproses owner → masukkan ke antrian
 					if (db.game.activeProof) {
-						proofQueue.push({ senderJid: m.sender, pilihan: sesi.pilihan, name: sesi.name, tmpPath: sesi.imagePath });
+						proofQueue.push({ senderJid: m.sender, pilihan: sesi.pilihan, name: sesi.name, gameMode: String(set.paymentGameMode || 'BR').toUpperCase() === 'CS' ? 'CS' : 'BR', tmpPath: sesi.imagePath });
 						delete tournament[m.sender];
 						await m.reply(`✅ Bukti transfer diterima!\nKamu ada di antrian nomor *${proofQueue.length}*. Mohon tunggu, admin sedang memproses pendaftar sebelumnya.`);
 						return;
 					}
 
 					// Tidak ada bukti aktif → langsung forward ke monitor
-					db.game.activeProof = { senderJid: m.sender, pilihan: sesi.pilihan, name: sesi.name };
+					db.game.activeProof = { senderJid: m.sender, pilihan: sesi.pilihan, name: sesi.name, gameMode: _proofMode };
 
 					if (monitorJid) {
 						// Baca file temp lalu kirim
@@ -1340,12 +1341,12 @@ if (_wasAdded) {
 						if (imgBuf) {
 							const sent = await naze.sendMessage(monitorJid, {
 								image: imgBuf,
-								caption: `*📋 Bukti Transfer Turnamen*\nDari: @${m.sender.split('@')[0]}\nNo: ${m.sender.split('@')[0]}\nSlot: *${sesi.pilihan}*\nA.n: *${sesi.name}*\n\n_Reply pesan ini dengan *acc* atau *tolak*_`,
+								caption: `*📋 Bukti Transfer Turnamen*\nDari: @${m.sender.split('@')[0]}\nNo: ${m.sender.split('@')[0]}\nMode: *${set.paymentGameMode || 'BR'}* | Slot: *${sesi.pilihan}*\nA.n: *${sesi.name}*\n\n_Reply pesan ini dengan *acc* atau *tolak*_`,
 								mentions: [m.sender]
 							});
 							// [7] Simpan mapping messageId → data pendaftar untuk ACC/TOLAK
 							if (sent?.key?.id) {
-								monitorMap[sent.key.id] = { senderJid: m.sender, pilihan: sesi.pilihan, name: sesi.name };
+								monitorMap[sent.key.id] = { senderJid: m.sender, pilihan: sesi.pilihan, name: sesi.name, gameMode: _proofMode };
 							}
 							// Hapus file temp
 							if (fs.existsSync(sesi.imagePath)) fs.unlinkSync(sesi.imagePath);
@@ -1359,11 +1360,11 @@ if (_wasAdded) {
 								if (imgBuf) {
 									const sent = await naze.sendMessage(ownerJid, {
 										image: imgBuf,
-										caption: `*📋 Bukti Transfer Turnamen*\n⚠️ _Monitor group belum diset! Gunakan .monitor di grup_\n\nDari: @${m.sender.split('@')[0]}\nNo: ${m.sender.split('@')[0]}\nSlot: *${sesi.pilihan}*\nA.n: *${sesi.name}*\n\n_Reply pesan ini dengan *acc* atau *tolak*_`,
+										caption: `*📋 Bukti Transfer Turnamen*\n⚠️ _Monitor group belum diset! Gunakan .monitor di grup_\n\nDari: @${m.sender.split('@')[0]}\nNo: ${m.sender.split('@')[0]}\nMode: *${set.paymentGameMode || 'BR'}* | Slot: *${sesi.pilihan}*\nA.n: *${sesi.name}*\n\n_Reply pesan ini dengan *acc* atau *tolak*_`,
 										mentions: [m.sender]
 									});
 									if (sent?.key?.id) {
-										monitorMap[sent.key.id] = { senderJid: m.sender, pilihan: sesi.pilihan, name: sesi.name };
+										monitorMap[sent.key.id] = { senderJid: m.sender, pilihan: sesi.pilihan, name: sesi.name, gameMode: _proofMode };
 									}
 								}
 							} catch (e) {}
@@ -1583,9 +1584,9 @@ if (_wasAdded) {
 				if (!isCreator) return m.reply(global.mess.owner);
 				const _mode = (args[0] || '').toLowerCase();
 				if (!['manual', 'auto'].includes(_mode)) return m.reply('Format: *.setmode manual* atau *.setmode auto*');
-				if (_mode === 'auto' && !isDokuConfigured()) return m.reply('⚠️ Konfigurasi DOKU belum lengkap di environment server. Ketik *.setdoku* untuk melihat daftar yang perlu diatur.');
+				if (_mode === 'auto' && !isMidtransConfigured()) return m.reply('⚠️ MIDTRANS_SERVER_KEY belum tersedia di environment Pterodactyl. Ketik *.setmidtrans* untuk petunjuk.');
 				set.paymentMode = _mode;
-				const _modeLabel = _mode === 'auto' ? '✅ *OTOMATIS* — QRIS DOKU, peserta langsung masuk grup setelah bayar' : '🔧 *MANUAL* — Admin verifikasi bukti TF seperti biasa';
+				const _modeLabel = _mode === 'auto' ? '✅ *OTOMATIS* — QRIS Midtrans, peserta diproses setelah notifikasi pembayaran sah' : '🔧 *MANUAL* — Admin verifikasi bukti TF seperti biasa';
 				await m.reply(`Mode pembayaran diubah ke:\n${_modeLabel}`);
 				break;
 			}
@@ -1601,24 +1602,31 @@ if (_wasAdded) {
 				await m.reply(`✅ Harga Slot *${_shSlot}* diset ke *Rp ${_shFmt}*`);
 				break;
 			}
-      // ── Status/config DOKU ───────────────────────────────────────────────
-      case 'setdoku': {
+      // ── Status/config Midtrans ───────────────────────────────────────────
+      case 'setmidtrans': {
         if (!isCreator) return m.reply(global.mess.owner);
-        if (isDokuConfigured()) return m.reply('✅ Konfigurasi DOKU lengkap. Aktifkan otomatis dengan *.setmode auto*.');
-        await m.reply('⚠️ Atur kredensial DOKU sebagai environment variables di server/hosting (jangan kirim secret lewat WhatsApp):\nDOKU_CLIENT_ID\nDOKU_PRIVATE_KEY\nDOKU_CLIENT_SECRET\nDOKU_MERCHANT_ID\nDOKU_TERMINAL_ID\nDOKU_POSTAL_CODE (5 digit)\nDOKU_ENV=sandbox atau production\n\nDaftarkan URL webhook HTTPS: https://domain-kamu/doku/webhook, lalu restart bot.');
+        if (isMidtransConfigured()) return m.reply('✅ MIDTRANS_SERVER_KEY tersedia. Aktifkan dengan *.setmode auto*. Pastikan QRIS aktif di dashboard Midtrans dan webhook: /midtrans/webhook.');
+        await m.reply('⚠️ Isi environment Pterodactyl (jangan kirim secret di WhatsApp):\nMIDTRANS_SERVER_KEY\nMIDTRANS_MODE=sandbox atau production\n\nURL notifikasi Midtrans: https://DOMAIN-BOT/midtrans/webhook. Gunakan Server Key dari environment yang sama; transaksi memerlukan QRIS GoPay aktif di akun Midtrans. Restart bot setelah disimpan.');
         break;
+      }
+      case 'setgame': {
+        if (!isCreator) return m.reply(global.mess.owner);
+        const mode = String(args[0] || '').toUpperCase();
+        if (!['BR', 'CS'].includes(mode)) return m.reply('Format: *.setgame BR* atau *.setgame CS*. Mode ini menentukan grup monitor untuk notifikasi QRIS.');
+        set.paymentGameMode = mode;
+        return m.reply(`✅ Mode pendaftaran WhatsApp diset ke *${mode}*. Notifikasi pembayaran otomatis dikirim ke monitor ${mode} (atau grup monitor umum jika belum diset).`);
       }
 
 			// ── Info mode & harga saat ini ───────────────────────────────────────
       case 'infomode': {
         if (!isCreator) return m.reply(global.mess.owner);
         const _imMode = set.paymentMode || 'manual';
-        const _dokuStatus = isDokuConfigured() ? '✅ Kredensial DOKU lengkap' : '⚠️ Kredensial DOKU belum lengkap';
+        const _midtransStatus = isMidtransConfigured() ? '✅ MIDTRANS_SERVER_KEY tersedia' : '⚠️ MIDTRANS_SERVER_KEY belum ada';
         const _im11 = new Intl.NumberFormat('id-ID').format(set.slotPrice?.['11'] || 10000);
         const _im33 = new Intl.NumberFormat('id-ID').format(set.slotPrice?.['33'] || 10000);
         const _im44 = new Intl.NumberFormat('id-ID').format(set.slotPrice?.['44'] || 10000);
         const _pendingCount = Object.values(db.game.autoPayOrders || {}).filter(o => o.status === 'pending').length;
-        await m.reply('╔══════════════════════╗\n║  ⚙️ *INFO PAYMENT MODE*  ║\n╚══════════════════════╝\n\n*Mode:* ' + (_imMode === 'auto' ? '✅ OTOMATIS (DOKU QRIS)' : '🔧 MANUAL') + '\n*Konfigurasi:* ' + _dokuStatus + '\n\n*Harga Slot:*\n• Slot 11: Rp ' + _im11 + '\n• Slot 33: Rp ' + _im33 + '\n• Slot 44: Rp ' + _im44 + '\n\n*Order auto pending:* ' + _pendingCount + '\n\n_Ubah: .setmode manual/auto_\n_Harga: .setharga [slot] [nominal]_\n_Konfigurasi: .setdoku_');
+        await m.reply('╔══════════════════════╗\n║  ⚙️ *INFO PAYMENT MODE*  ║\n╚══════════════════════╝\n\n*Mode:* ' + (_imMode === 'auto' ? '✅ OTOMATIS (MIDTRANS QRIS)' : '🔧 MANUAL') + '\n*Konfigurasi:* ' + _midtransStatus + '\n\n*Harga Slot:*\n• Slot 11: Rp ' + _im11 + '\n• Slot 33: Rp ' + _im33 + '\n• Slot 44: Rp ' + _im44 + '\n\n*Order auto pending:* ' + _pendingCount + '\n\n_Ubah: .setmode manual/auto_\n_Harga: .setharga [slot] [nominal]_\n_Mode BR/CS: .setgame BR/CS_\n_Konfigurasi: .setmidtrans_');
         break;
       }
 

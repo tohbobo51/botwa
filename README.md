@@ -99,25 +99,34 @@ Scan the QR Code or use Pairing Code, and the bot is ready to use.
 
 ---
 
-## 💳 Pembayaran Turnamen via DOKU QRIS
+## Pembayaran Turnamen via Midtrans QRIS (Bot WhatsApp)
 
-Mode pembayaran otomatis memakai DOKU SNAP QRIS. Kredensial dibaca dari environment server dan tidak disimpan di WhatsApp atau repository.
+Pembayaran otomatis bot memakai Midtrans Core API QRIS (acquirer GoPay). Bot memvalidasi signature, status, mata uang, dan nominal sebelum memproses peserta. Jika pembuatan QRIS otomatis gagal, pengguna diminta menggunakan QRIS statis dan mengirim bukti transfer; admin membalas `acc` atau `tolak` pada pesan bukti di grup monitor.
 
-Atur environment variables berikut di hosting:
+### Environment di Pterodactyl
 
-- DOKU_CLIENT_ID
-- DOKU_PRIVATE_KEY (private key RSA PEM yang terdaftar di DOKU; simpan newline dengan benar)
-- DOKU_CLIENT_SECRET
-- DOKU_MERCHANT_ID
-- DOKU_TERMINAL_ID
-- DOKU_POSTAL_CODE (5 digit)
-- DOKU_ENV=sandbox untuk pengujian atau production untuk transaksi live (default: production)
+Buka **Panel Pterodactyl → server bot → Startup / Variables** (atau **Startup → Additional Variables**) lalu isi:
 
-Pastikan server dapat menerima koneksi HTTPS publik, lalu daftarkan URL notifikasi DOKU: https://domain-kamu/doku/webhook. Setelah bot dimulai ulang, gunakan .setdoku untuk memeriksa konfigurasi, .setmode auto untuk mengaktifkan QRIS otomatis, dan .infomode untuk melihat status. Untuk mematikan otomatisasi, gunakan .setmode manual.
+| Variable | Nilai |
+|---|---|
+| `MIDTRANS_SERVER_KEY` | Server Key dari akun Midtrans dan environment yang dipakai. Rahasiakan; jangan commit/kirim via WhatsApp. |
+| `MIDTRANS_MODE` | `sandbox` untuk pengujian, `production` untuk transaksi live. |
+| `PORT` | Gunakan port alokasi Pterodactyl; biarkan panel mengisi nilainya. |
 
-Uji transaksi di sandbox DOKU terlebih dahulu sebelum memakai kredensial production.
+Gunakan image/egg Node.js versi 20 atau lebih baru. Startup command proyek adalah `npm start` (menjalankan `start.js`). Pastikan server mendapat alokasi port yang berjalan dan domain publik ber-HTTPS/reverse proxy mengarah ke port HTTP bot. Midtrans tidak dapat mengakses alamat panel internal atau endpoint HTTP biasa.
 
----
+### Pasang webhook dan mode
+
+1. Arahkan domain HTTPS ke port alokasi bot dan pastikan `https://DOMAIN-BOT/` merespons.
+2. Di dashboard Midtrans, bagian pengaturan notifikasi pembayaran, set **Payment Notification URL** ke `https://DOMAIN-BOT/midtrans/webhook`.
+3. Cocokkan mode: Server Key sandbox + `MIDTRANS_MODE=sandbox` untuk pengujian, atau Server Key production + `MIDTRANS_MODE=production` untuk live. Aktifkan metode QRIS GoPay pada akun Midtrans.
+4. Restart server setelah menyimpan variable. Chat pribadi bot sebagai owner: `.setmidtrans`, lalu `.setmode auto` atau `.setmode manual`.
+5. Di grup monitor BR jalankan `.webmonitor BR`; di grup monitor CS jalankan `.webmonitor CS`. Owner memilih monitor bagi pendaftaran WhatsApp dengan `.setgame BR` atau `.setgame CS`. Bukti manual masuk ke monitor mode tersebut; jika belum dikonfigurasi, dipakai grup umum `.monitor`.
+6. Atur harga opsional: `.setharga 11 10000`, `.setharga 33 10000`, `.setharga 44 10000`. Gunakan `.infomode` untuk memeriksa status.
+
+`.setmode auto` membuat QRIS dinamis; peserta diproses setelah notifikasi pembayaran sukses tervalidasi. `.setmode manual` menampilkan QRIS statis (`src/media/qris.jpg`), contoh bukti (`src/media/contoh_tf.jpg`), lalu meminta gambar bukti dan nama pengirim. Admin membalas `acc` atau `tolak` **dengan reply ke bukti** di monitor group. Bila QRIS Midtrans gagal dibuat saat mode auto, bot beralih ke alur bukti manual. Uji seluruh jalur di sandbox sebelum mengganti ke production.
+
+Pembayaran website Hitung Point memakai integrasi Midtrans yang terpisah: variable situs disetel di **Vercel → Project → Settings → Environment Variables**, bukan di Pterodactyl. URL callback website ialah `https://warungft.my.id/api/midtrans/notification`; URL callback bot WhatsApp ialah `/midtrans/webhook` pada domain bot.
 
 ## 🌐 API Integration
 

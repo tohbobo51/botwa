@@ -1579,7 +1579,65 @@ if (_wasAdded) {
 			}
 			break
 
-			// ── Set Mode Pembayaran ─────────────────────────────────────────────
+				// ── Set Mode Pembayaran ─────────────────────────────────────────────
+				case 'adminmenu': {
+					if (!isCreator) return m.reply(global.mess.owner);
+					await naze.sendListMsg(m.chat, {
+						title: 'PANEL ADMIN BOT',
+						subtitle: 'Pengaturan turnamen & pembayaran',
+						text: 'Pilih panel yang ingin dibuka. Tombol ini hanya dapat digunakan owner.',
+						footer: 'WarungFT · Admin',
+						buttons: [
+							{ name: 'quick_reply', buttonParamsJson: { display_text: 'Pembayaran', id: `${prefix}adminpaymentmenu` } },
+							{ name: 'quick_reply', buttonParamsJson: { display_text: 'Monitor', id: `${prefix}adminmonitormenu` } },
+							{ name: 'quick_reply', buttonParamsJson: { display_text: 'Mode BR/CS & status', id: `${prefix}adminsessionmenu` } },
+						]
+					}, { quoted: m });
+					break;
+				}
+				case 'adminpaymentmenu': {
+					if (!isCreator) return m.reply(global.mess.owner);
+					await naze.sendListMsg(m.chat, {
+						title: 'PENGATURAN PEMBAYARAN',
+						text: 'Pilih mode. Otomatis memerlukan MIDTRANS_SERVER_KEY dan MIDTRANS_MODE di environment Pterodactyl; manual tidak memerlukan key Midtrans.',
+						footer: 'Perubahan mode berlaku untuk pendaftaran berikutnya',
+						buttons: [
+							{ name: 'quick_reply', buttonParamsJson: { display_text: 'QRIS Midtrans otomatis', id: `${prefix}setmode auto` } },
+							{ name: 'quick_reply', buttonParamsJson: { display_text: 'Manual + bukti transfer', id: `${prefix}setmode manual` } },
+							{ name: 'quick_reply', buttonParamsJson: { display_text: 'Cek konfigurasi Midtrans', id: `${prefix}setmidtrans` } },
+						]
+					}, { quoted: m });
+					break;
+				}
+				case 'adminmonitormenu': {
+					if (!isCreator) return m.reply(global.mess.owner);
+					await naze.sendListMsg(m.chat, {
+						title: 'PENGATURAN GRUP MONITOR',
+						text: 'Kirim panel ini di dalam grup monitor yang ingin ditetapkan. Tombol BR/CS menetapkan grup ini untuk mode terkait; tombol umum menetapkan fallback monitor.',
+						footer: 'Hanya owner yang dapat mengubah monitor',
+						buttons: [
+							{ name: 'quick_reply', buttonParamsJson: { display_text: 'Jadikan monitor BR', id: `${prefix}webmonitor BR` } },
+							{ name: 'quick_reply', buttonParamsJson: { display_text: 'Jadikan monitor CS', id: `${prefix}webmonitor CS` } },
+							{ name: 'quick_reply', buttonParamsJson: { display_text: 'Jadikan monitor umum', id: `${prefix}monitor` } },
+						]
+					}, { quoted: m });
+					break;
+				}
+				case 'adminsessionmenu': {
+					if (!isCreator) return m.reply(global.mess.owner);
+					await naze.sendListMsg(m.chat, {
+						title: 'MODE PENDAFTARAN & STATUS',
+						text: 'Pilih mode pendaftaran WhatsApp, atau cek status pembayaran, konfigurasi Midtrans, dan harga slot.',
+						footer: 'BR dan CS memakai grup monitor masing-masing',
+						buttons: [
+							{ name: 'quick_reply', buttonParamsJson: { display_text: 'Pendaftaran BR', id: `${prefix}setgame BR` } },
+							{ name: 'quick_reply', buttonParamsJson: { display_text: 'Pendaftaran CS', id: `${prefix}setgame CS` } },
+							{ name: 'quick_reply', buttonParamsJson: { display_text: 'Lihat status & harga', id: `${prefix}infomode` } },
+						]
+					}, { quoted: m });
+					break;
+				}
+				// ── Set Mode Pembayaran ─────────────────────────────────────────────
 			case 'setmode': {
 				if (!isCreator) return m.reply(global.mess.owner);
 				const _mode = (args[0] || '').toLowerCase();

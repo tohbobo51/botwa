@@ -120,11 +120,11 @@ Gunakan image/egg Node.js versi 20 atau lebih baru. Startup command proyek adala
 1. Arahkan domain HTTPS ke port alokasi bot dan pastikan `https://DOMAIN-BOT/` merespons.
 2. Di dashboard Midtrans, bagian pengaturan notifikasi pembayaran, set **Payment Notification URL** ke `https://DOMAIN-BOT/midtrans/webhook`.
 3. Cocokkan mode: Server Key sandbox + `MIDTRANS_MODE=sandbox` untuk pengujian, atau Server Key production + `MIDTRANS_MODE=production` untuk live. Aktifkan metode QRIS GoPay pada akun Midtrans.
-4. Restart server setelah menyimpan variable. Chat pribadi bot sebagai owner: `.setmidtrans`, lalu `.setmode auto` atau `.setmode manual`.
+4. Restart server setelah menyimpan variable. Chat pribadi bot sebagai owner: kirim `.adminmenu` untuk membuka panel tombol pembayaran/monitor/status, atau gunakan command langsung `.setmidtrans`, `.setmode auto` atau `.setmode manual`.
 5. Di grup monitor BR jalankan `.webmonitor BR`; di grup monitor CS jalankan `.webmonitor CS`. Owner memilih monitor bagi pendaftaran WhatsApp dengan `.setgame BR` atau `.setgame CS`. Bukti manual masuk ke monitor mode tersebut; jika belum dikonfigurasi, dipakai grup umum `.monitor`.
 6. Atur harga opsional: `.setharga 11 10000`, `.setharga 33 10000`, `.setharga 44 10000`. Gunakan `.infomode` untuk memeriksa status.
 
-`.setmode auto` membuat QRIS dinamis; peserta diproses setelah notifikasi pembayaran sukses tervalidasi. `.setmode manual` menampilkan QRIS statis (`src/media/qris.jpg`), contoh bukti (`src/media/contoh_tf.jpg`), lalu meminta gambar bukti dan nama pengirim. Admin membalas `acc` atau `tolak` **dengan reply ke bukti** di monitor group. Bila QRIS Midtrans gagal dibuat saat mode auto, bot beralih ke alur bukti manual. Uji seluruh jalur di sandbox sebelum mengganti ke production.
+`.setmode auto` membuat QRIS dinamis; peserta diproses setelah notifikasi pembayaran sukses tervalidasi. `.setmode manual` menampilkan QRIS statis (`src/media/qris.jpg`), contoh bukti (`src/media/contoh_tf.jpg`), lalu meminta gambar bukti dan nama pengirim. Admin membalas `acc` atau `tolak` **dengan reply ke bukti** di monitor group. Bila QRIS Midtrans gagal dibuat saat mode auto, bot beralih ke alur bukti manual. Tombol `.adminmenu` hanya untuk owner dan menyediakan panel singkat untuk pembayaran, monitor BR/CS, serta status; command lama tetap tersedia. Uji seluruh jalur di sandbox sebelum mengganti ke production.
 
 Pembayaran website Hitung Point memakai integrasi Midtrans yang terpisah: variable situs disetel di **Vercel → Project → Settings → Environment Variables**, bukan di Pterodactyl. URL callback website ialah `https://warungft.my.id/api/midtrans/notification`; URL callback bot WhatsApp ialah `/midtrans/webhook` pada domain bot.
 

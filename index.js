@@ -372,7 +372,7 @@ async function startNazeBot() {
 					for (const ownerId of global.owner) {
 						const ownerJid = ownerId + '@s.whatsapp.net';
 						await naze.sendMessage(ownerJid, {
-							text: `━━━━━━━━━━━━━━━━━━━━━\n🤖 *BOT TOURNAMENT ONLINE!*\n━━━━━━━━━━━━━━━━━━━━━\n\n📋 *Mode Pembayaran Saat Ini:*\n${_modeLabel}\n${_keyStatus}\n\n💰 *Harga Slot:*\n• Slot 11: Rp ${_pm11}\n• Slot 33: Rp ${_pm33}\n• Slot 44: Rp ${_pm44}\n\n*Pilih mode untuk sesi ini:*\n\n1️⃣  Ketik *.setmode manual* — Mode manual (admin verifikasi bukti TF)\n2️⃣  Ketik *.setmode auto* — Mode otomatis (QRIS Midtrans, peserta diproses setelah pembayaran sah)\n\n_Untuk set harga: .setharga [slot] [nominal]_\n_Contoh: .setharga 11 15000_\n_Untuk petunjuk konfigurasi Midtrans: .setmidtrans_\n━━━━━━━━━━━━━━━━━━━━━`
+								text: `━━━━━━━━━━━━━━━━━━━━━\n🤖 *BOT TOURNAMENT ONLINE!*\n━━━━━━━━━━━━━━━━━━━━━\n\n📋 *Mode Pembayaran Saat Ini:*\n${_modeLabel}\n${_keyStatus}\n\n💰 *Harga Slot:*\n• Slot 11: Rp ${_pm11}\n• Slot 33: Rp ${_pm33}\n• Slot 44: Rp ${_pm44}\n\nBuka panel tombol admin dengan *.adminmenu* untuk mengatur pembayaran, monitor BR/CS, dan status. Perintah tetap tersedia jika tombol tidak tampil.\n━━━━━━━━━━━━━━━━━━━━━`
 						}).catch(() => {});
 					}
 				} catch (_eStart) {

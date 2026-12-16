@@ -1,6 +1,7 @@
 import express from 'express';
 import { createServer } from 'http';
 import { createRequire } from 'module';
+import { handleWebRegistration, verifyWebSlotToken } from './web-slots.js';
 
 const require = createRequire(import.meta.url);
 const packageInfo = require('../package.json');
@@ -59,3 +60,15 @@ app.post('/doku/webhook', async (req, res) => {
   }
 });
 
+// Jembatan privat: website memanggil endpoint ini hanya setelah pembayaran diterima.
+app.post('/api/web/registration', express.json({ limit: '32kb' }), async (req, res) => {
+  if (!verifyWebSlotToken(req)) return res.status(401).json({ error: 'Unauthorized' });
+  if (!global.naze || !global.db) return res.status(503).json({ error: 'Bot WhatsApp belum siap' });
+  try {
+    const result = await handleWebRegistration(global.naze, req.body);
+    res.status(200).json(result);
+  } catch (error) {
+    const status = Number(error?.status) || 400;
+    res.status(status).json({ error: error?.message || 'Gagal memproses pendaftaran' });
+  }
+});

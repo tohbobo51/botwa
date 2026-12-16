@@ -42,6 +42,7 @@ import { cmdAdd, cmdAddHit, addExpired, getPosition, getExpired, getStatus, chec
 import { rdGame, iGame, tGame, gameSlot, gameCasinoSolo, gameSamgongSolo, gameMerampok, gameBegal, daily, buy, setLimit, addLimit, addMoney, setMoney, transfer, Blackjack, SnakeLadder } from './lib/game.js';
 import { toBuffer } from 'qrcode';
 import { createQrisOrder, checkQrisOrderStatus, isDokuConfigured } from './src/doku.js';
+import { linkWebSession, setWebMonitor, startBrTimer } from './src/web-slots.js';
 import { getRandom, getBuffer, fetchJson, runtime, clockString, sleep, isUrl, formatDate, formatp, generateProfilePicture, errorCache, normalize, runUpdate, updateSettings, parseMention, fixBytes, similarity, pickRandom, encodeToLetters, tarBackup } from './lib/function.js';
 
 const require = createRequire(import.meta.url);
@@ -1087,6 +1088,28 @@ if (_wasAdded) {
 		if (!m.isGroup && !m.key.fromMe && m.key.remoteJid !== 'status@broadcast') {
 			const bodyTrim = (body || '').trim();
 			const bodyLower = bodyTrim.toLowerCase();
+					const isLegacyFlowTrigger = bodyLower === 'daftar' || bodyLower === 'sudah';
+				if (bodyTrim && !isCmd && !isLegacyFlowTrigger && !db.game.webMenuSent?.[m.sender]) {
+					try {
+						await naze.sendListMsg(m.sender, {
+					title: 'WARUNGFT TOURNAMENT',
+					subtitle: 'Battle Royal & Clash Squad',
+					text: 'Halo! Pilih tombol di bawah untuk pendaftaran, FAQ, atau menghubungi panitia. Pembayaran dan status pendaftaran dikelola melalui website resmi.',
+					footer: 'WarungFT · Menu bantuan',
+					buttons: [
+						{ name: 'cta_url', buttonParamsJson: { display_text: 'Daftar BR / CS', url: 'https://warungft.my.id/daftar', merchant_url: 'https://warungft.my.id/daftar' } },
+						{ name: 'quick_reply', buttonParamsJson: { display_text: 'FAQ', id: `${prefix}faqwa` } },
+						{ name: 'cta_url', buttonParamsJson: { display_text: 'Kontak panitia', url: 'https://warungft.my.id/kontak', merchant_url: 'https://warungft.my.id/kontak' } },
+					]
+						});
+						db.game.webMenuSent = db.game.webMenuSent || {};
+						db.game.webMenuSent[m.sender] = Date.now();
+						if (typeof global.persistBotData === 'function') await global.persistBotData();
+						return;
+					} catch (error) {
+						console.error('[web-slots] gagal mengirim menu privat:', error?.message || error);
+					}
+				}
 
 			// ── Handler "sudah" — konfirmasi simpan nomor bot ──
 			if (!db.game.pendingSaveBot) db.game.pendingSaveBot = {};
@@ -1418,11 +1441,60 @@ if (_wasAdded) {
 		switch(fileSha256 || command) {
 			// Tempat Add Case
 			case '19rujxl1e': {
-				console.log('.')
-			}
-			break
-			
-			// Daftarkan Grup Turnamen
+					console.log('.')
+					}
+					break
+
+					// FAQ peserta dari tombol menu privat
+					case 'faqwa': {
+						return m.reply('📌 *FAQ Pendaftaran Turnamen*\n\n• Pilih Battle Royal atau Clash Squad di https://warungft.my.id/daftar.\n• Satu pendaftaran mewakili satu tim; isi nick perwakilan dan nomor WhatsApp aktif.\n• BR menampung 12 tim dan memakai hitung poin; CS menampung 4 tim dan tidak masuk hitung poin.\n• BR maupun CS sama-sama berbayar sesuai harga jadwal.\n• Setelah pembayaran diterima, bot mengirim undangan grup sesi atau tautan undangan jika nomor tidak bisa ditambahkan otomatis.\n• Bantuan panitia: https://warungft.my.id/kontak');
+					}
+					break
+
+					case 'webslot': {
+					if (!isCreator) return m.reply(global.mess.owner);
+					if (!m.isGroup) return m.reply('Jalankan perintah ini di dalam grup sesi yang akan dipakai.');
+					if (!m.isBotAdmin) return m.reply('Jadikan bot admin grup terlebih dahulu agar dapat menutup dan membuka grup sesi.');
+					const scheduleId = String(args[0] || '').trim();
+					const gameMode = String(args[1] || '').toUpperCase();
+					if (!scheduleId || !['BR', 'CS'].includes(gameMode)) return m.reply('Format: *.webslot [ID jadwal] [BR|CS]*\nGrup akan ditutup sampai sesi penuh dan timer pembukaan berjalan.');
+					try {
+						linkWebSession({ scheduleId, gameMode, groupJid: m.chat, label: args.slice(2).join(' ') || scheduleId });
+						await naze.groupSettingUpdate(m.chat, 'announcement');
+						if (typeof global.persistBotData === 'function') await global.persistBotData();
+						return m.reply(`✅ Grup ditautkan ke jadwal web *${scheduleId}* (${gameMode}) dan ditutup untuk chat peserta. Kapasitas: ${gameMode === 'BR' ? 12 : 4} tim.`);
+					} catch (error) {
+						return m.reply(`❌ ${error.message}`);
+					}
+				}
+				break
+
+				case 'webmonitor': {
+					if (!isCreator) return m.reply(global.mess.owner);
+					if (!m.isGroup) return m.reply('Jalankan perintah ini di grup monitor yang sesuai.');
+					const gameMode = String(args[0] || '').toUpperCase();
+					if (!['BR', 'CS'].includes(gameMode)) return m.reply('Format: *.webmonitor BR* atau *.webmonitor CS* (jalankan di grup monitor).');
+					setWebMonitor(gameMode, m.chat);
+					if (typeof global.persistBotData === 'function') await global.persistBotData();
+						return m.reply(`✅ Grup ini ditetapkan sebagai monitor *${gameMode}*.`);
+					}
+					break
+
+					case 'brtimer': {
+						if (!isCreator) return m.reply(global.mess.owner);
+						if (!m.isGroup) return m.reply('Jalankan perintah ini di grup sesi BR yang penuh.');
+						const linked = Object.entries(db.game?.webSlotSessions || {}).find(([, session]) => session.groupJid === m.chat && session.gameMode === 'BR');
+						if (!linked) return m.reply('Grup ini tidak tertaut ke sesi BR web.');
+						try {
+							const result = await startBrTimer(naze, linked[0]);
+							return m.reply(result.alreadyStarted ? '⏱️ Timer BR sudah berjalan; pesan admin tidak mengatur ulang timer.' : '✅ Pesan OPR/GAS bot sudah dikirim. Grup terbuka otomatis 40 menit setelah pesan GAS.');
+						} catch (error) {
+							return m.reply(`❌ ${error.message}`);
+						}
+					}
+					break
+
+				// Daftarkan Grup Turnamen
 			case 'addgrub': {
 				if (!isCreator) return m.reply(global.mess.owner);
 				if (!m.isGroup) return m.reply('Jalankan perintah ini di dalam grup yang ingin didaftarkan!\nContoh: *.addgrub NamaGrup 11*');
@@ -1676,7 +1748,7 @@ break
 case 'helptur': {
 if (!isCreator) return m.reply(global.mess.owner);
 if (!m.isGroup) return m.reply('Perintah ini hanya bisa digunakan di dalam grup!');
-if (m.chat !== set.monitorGroup) return m.reply('Perintah ini hanya bisa digunakan di grup *Monitor*!\nSet dulu dengan: *.monitor*');
+if (m.chat !== set.monitorGroup && m.chat !== db.game?.webMonitorBR && m.chat !== db.game?.webMonitorCS) return m.reply('Perintah ini hanya bisa digunakan di grup monitor turnamen.');
 const helpText = `╔════════════════════╗\n║   *🏆 HELP TURNAMEN*   ║\n╚════════════════════╝\n\n*📌 Manajemen Grup:*\n✦ *.addgrub [nama] [slot]* — Daftarkan grup turnamen (jalankan di dalam grup)\n❖ *.close daftar* / *.open daftar* (atau *.tutup* / *.buka*) — Tutup/buka pendaftaran turnamen
 ❖ *.close [11/33/44]* / *.open [11/33/44]* — Tutup/buka slot tertentu
 ❖ *.listgrub* — Lihat semua grup terdaftar beserta status slot\n✦ *.delgrub [nomor]* — Hapus grup dari daftar\n✦ *.listbl* — Lihat daftar nomor blacklist turnamen\n✦ *.unbl [nomor]* — Hapus nomor dari blacklist\n✦ *.resettur* — Kick peserta biasa & reset slot ke 0/4 (jalankan di grup)\n\n*📌 Manajemen Pendaftaran:*\n✦ *.monitor* — Jadikan grup ini sebagai monitor group\n✦ *.pending* — Lihat status antrian bukti transfer (aktif & menunggu)

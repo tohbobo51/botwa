@@ -1,0 +1,258 @@
+import crypto from 'crypto';
+
+const OPEN_DELAY_MS = 40 * 60 * 1000;
+const CAPACITY = { BR: 12, CS: 4 };
+const timers = new Map();
+const sessionLocks = new Map();
+const timerLocks = new Map();
+
+function sessions() {
+  if (!global.db) throw new Error('Database bot belum siap.');
+  if (!global.db.game) global.db.game = {};
+  if (!global.db.game.webSlotSessions) global.db.game.webSlotSessions = {};
+  return global.db.game.webSlotSessions;
+}
+
+function normalizeJid(number) {
+  const digits = String(number || '').replace(/\D/g, '');
+  if (digits.length < 10 || digits.length > 15) throw new Error('Nomor WhatsApp tidak valid.');
+  return `${digits}@s.whatsapp.net`;
+}
+
+function shuffled(items) {
+  const result = [...items];
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [result[i], result[j]] = [result[j], result[i]];
+  }
+  return result;
+}
+
+async function persist() {
+  if (typeof global.persistBotData === 'function') await global.persistBotData();
+}
+
+async function openSession(client, scheduleId, session) {
+  if (!session || session.opened || !session.openAt || Date.now() < session.openAt) return;
+  try {
+    await client.groupSettingUpdate(session.groupJid, 'not_announcement');
+    session.opened = true;
+    session.openedAt = Date.now();
+    await persist();
+    const text = `🔓 Grup sesi *${session.gameMode}* sekarang dibuka. Silakan mulai chat sesuai aturan panitia.`;
+    await client.sendMessage(session.groupJid, { text });
+    const monitor = global.db?.game?.[session.gameMode === 'BR' ? 'webMonitorBR' : 'webMonitorCS'];
+    if (monitor) await client.sendMessage(monitor, { text: `✅ Grup sesi ${session.gameMode} ${session.scheduleLabel || scheduleId} dibuka otomatis setelah 40 menit.` });
+  } catch (error) {
+    console.error('[web-slots] gagal membuka grup:', scheduleId, error?.message || error);
+    session.opened = false;
+    await persist().catch(() => {});
+    scheduleOpen(client, scheduleId, session, 60_000);
+  }
+}
+
+function scheduleOpen(client, scheduleId, session, delayOverride) {
+  const old = timers.get(scheduleId);
+  if (old) clearTimeout(old);
+  if (!session?.openAt || session.opened) return;
+  const delay = delayOverride ?? Math.max(0, session.openAt - Date.now());
+  const timer = setTimeout(() => openSession(client, scheduleId, session), delay);
+  timer.unref?.();
+  timers.set(scheduleId, timer);
+}
+
+export function resumeWebSlotTimers(client) {
+  let all;
+  try { all = sessions(); } catch { return; }
+  for (const [scheduleId, session] of Object.entries(all)) {
+    if (session.openAt && !session.opened) scheduleOpen(client, scheduleId, session);
+    if (!session.fullNotified && session.registrations?.length >= session.capacity) sendSessionFull(client, scheduleId, session);
+  }
+}
+
+export async function startBrTimer(client, scheduleId) {
+	const pending = timerLocks.get(scheduleId);
+	if (pending) return pending;
+	const operation = (async () => {
+	const session = sessions()[scheduleId];
+	if (!session || session.gameMode !== 'BR') throw new Error('Sesi BR tidak ditemukan.');
+	if (session.registrations.length < session.capacity) throw new Error('Timer hanya bisa dimulai setelah 12 tim diterima.');
+  if (session.openAt || session.opened) return { alreadyStarted: true, openAt: session.openAt || session.openedAt };
+  const opr = process.env.BOTWA_BR_OPR_TEXT?.trim();
+  const gas = process.env.BOTWA_BR_GAS_TEXT?.trim();
+  if (!opr || !gas) throw new Error('Atur BOTWA_BR_OPR_TEXT dan BOTWA_BR_GAS_TEXT di environment Pterodactyl terlebih dahulu.');
+  await client.sendMessage(session.groupJid, { text: `*OPR*\n${opr}` });
+  const gasResult = await client.sendMessage(session.groupJid, { text: `*GAS*\n${gas}` });
+  session.lastOprGasMessageId = gasResult?.key?.id || null;
+  session.openAt = Date.now() + OPEN_DELAY_MS;
+  await persist();
+  scheduleOpen(client, scheduleId, session);
+  const monitor = global.db?.game?.webMonitorBR;
+	if (monitor) await client.sendMessage(monitor, { text: `⏱️ Timer BR ${session.scheduleLabel || scheduleId} dimulai. Grup terbuka 40 menit setelah pesan GAS bot.` });
+	return { alreadyStarted: false, openAt: session.openAt };
+	})();
+	timerLocks.set(scheduleId, operation);
+	try {
+		return await operation;
+	} finally {
+		if (timerLocks.get(scheduleId) === operation) timerLocks.delete(scheduleId);
+	}
+}
+
+function sendSessionFull(client, scheduleId, session) {
+  if (session.fullNotified || session.registrations.length < session.capacity) return;
+  session.fullNotified = true;
+  const teams = shuffled(session.registrations).slice(0, session.capacity);
+  session.pairing = teams.map((team, i) => ({ position: i + 1, teamName: team.teamName, representative: team.representative, whatsappNumber: team.whatsappNumber }));
+  const mentions = teams.map((team) => normalizeJid(team.whatsappNumber));
+  const bracket = session.gameMode === 'CS'
+    ? `*BRACKET CLASH SQUAD — 4 TIM*\n${teams[0].teamName} vs ${teams[1].teamName}\n${teams[2].teamName} vs ${teams[3].teamName}`
+    : `*DAFTAR TIM BATTLE ROYAL — 12 TIM*\n${teams.map((team, i) => `${i + 1}. ${team.teamName} — ${team.representative}`).join('\n')}`;
+  const rules = process.env[session.gameMode === 'BR' ? 'BOTWA_BR_RULES' : 'BOTWA_CS_RULES'] || 'Aturan sesi akan disampaikan admin. Ikuti instruksi panitia di grup.';
+  const room = session.gameMode === 'CS'
+    ? (process.env.BOTWA_CS_ROOM_TEXT || 'Untuk Clash Squad, pemain membuat room sendiri sesuai arahan panitia.')
+    : '';
+  const report = 'Untuk laporan atau komplain, hubungi admin melalui pesan pribadi.';
+  (async () => {
+    try {
+      await client.sendMessage(session.groupJid, { text: `✅ *SESI PENUH — ${session.gameMode}*\n${session.scheduleLabel || scheduleId}\nTotal: ${session.capacity} tim.` });
+      await client.sendMessage(session.groupJid, { text: rules });
+      if (room) await client.sendMessage(session.groupJid, { text: room });
+      await client.sendMessage(session.groupJid, { text: bracket, mentions });
+      await client.sendMessage(session.groupJid, { text: report });
+      if (session.gameMode === 'BR') {
+        try {
+          await startBrTimer(client, scheduleId);
+        } catch (timerError) {
+          await client.sendMessage(session.groupJid, { text: `⚠️ Grup tetap tertutup sampai owner mengatur jadwal OPR/GAS dan menjalankan .brtimer. Timer belum dimulai.` }).catch(() => {});
+          const monitor = global.db?.game?.webMonitorBR;
+          if (monitor) await client.sendMessage(monitor, { text: `⚠️ Sesi BR ${session.scheduleLabel || scheduleId} penuh, tetapi timer belum dimulai: ${timerError.message}` });
+        }
+      } else {
+        await client.groupSettingUpdate(session.groupJid, 'not_announcement');
+        session.opened = true;
+        session.openedAt = Date.now();
+        await client.sendMessage(session.groupJid, { text: '🔓 Grup Clash Squad dibuka agar peserta dapat berkoordinasi membuat room.' });
+      }
+      await persist();
+      const monitor = global.db?.game?.[session.gameMode === 'BR' ? 'webMonitorBR' : 'webMonitorCS'];
+      if (monitor) await client.sendMessage(monitor, { text: session.gameMode === 'BR'
+        ? `🏁 Sesi BR ${session.scheduleLabel || scheduleId} penuh (12 tim). Timer berjalan setelah OPR/GAS bot; admin dapat menjalankan .brtimer bila belum dimulai.`
+        : `🏁 Sesi CS ${session.scheduleLabel || scheduleId} penuh (4 tim) dan grup sudah dibuka.` });
+    } catch (error) {
+      session.fullNotified = false;
+      console.error('[web-slots] gagal mengirim pesan sesi penuh:', error?.message || error);
+      await persist().catch(() => {});
+    }
+  })();
+}
+
+async function processWebRegistration(client, payload) {
+  const all = sessions();
+  const scheduleId = String(payload?.scheduleId || '').trim();
+  const registrationId = String(payload?.registrationId || '').trim();
+  const gameMode = String(payload?.gameMode || '').toUpperCase();
+  if (!scheduleId || !registrationId || !['BR', 'CS'].includes(gameMode)) throw new Error('scheduleId, registrationId, atau gameMode tidak valid.');
+  if (!payload?.whatsappNumber || !payload?.teamName || !payload?.representative) throw new Error('Data pendaftaran belum lengkap.');
+  const session = all[scheduleId];
+  if (!session) throw Object.assign(new Error('Grup sesi belum ditautkan oleh admin bot.'), { status: 409 });
+  if (session.gameMode !== gameMode) throw Object.assign(new Error('Mode pendaftaran tidak cocok dengan grup sesi.'), { status: 409 });
+  if (session.scheduleLabel === scheduleId && payload.scheduleLabel) session.scheduleLabel = String(payload.scheduleLabel).slice(0, 120);
+  const priorEntry = session.registrations.find((r) => r.registrationId === registrationId);
+  if (priorEntry && !priorEntry.addFailed) {
+    sendSessionFull(client, scheduleId, session);
+    return { ok: true, duplicate: true, session: session.scheduleLabel };
+  }
+  if (priorEntry?.addFailed) session.registrations = session.registrations.filter((r) => r.registrationId !== registrationId);
+  if (session.registrations.length >= session.capacity) throw Object.assign(new Error('Kuota grup sesi sudah penuh.'), { status: 409 });
+
+  const jid = normalizeJid(payload.whatsappNumber);
+  const entry = {
+    registrationId,
+    teamName: String(payload.teamName).slice(0, 80),
+    representative: String(payload.representative).slice(0, 80),
+    whatsappNumber: String(payload.whatsappNumber),
+    joined: false,
+    registeredAt: Date.now(),
+  };
+  session.registrations.push(entry);
+  let added = false;
+  try {
+    const result = await client.groupParticipantsUpdate(session.groupJid, [jid], 'add');
+    const code = String(result?.[0]?.status || '');
+    if (!['403', '401', '408', '500'].includes(code)) {
+      entry.joined = true;
+      added = true;
+    }
+  } catch (error) {
+    console.warn('[web-slots] direct add gagal, kirim invite:', error?.message || error);
+  }
+  if (!added) {
+    try {
+      const inviteCode = await client.groupInviteCode(session.groupJid);
+      entry.inviteSentAt = Date.now();
+      await client.sendMessage(jid, { text: `✅ *Pendaftaran ${gameMode} terkonfirmasi*\nTim: *${entry.teamName}*\nSesi: *${session.scheduleLabel || scheduleId}*\n\nBot belum dapat menambahkan nomor Anda otomatis. Silakan masuk lewat tautan undangan ini:\nhttps://chat.whatsapp.com/${inviteCode}\n\nSimpan nomor bot ini agar pemberitahuan sesi dan bantuan dapat diterima.` });
+    } catch (error) {
+      entry.addFailed = true;
+      const monitor = global.db?.game?.[gameMode === 'BR' ? 'webMonitorBR' : 'webMonitorCS'];
+      if (monitor) await client.sendMessage(monitor, { text: `⚠️ Gagal memasukkan/mengundang ${entry.teamName} (${entry.whatsappNumber}) ke grup sesi ${session.scheduleLabel || scheduleId}. Tambahkan manual.` }).catch(() => {});
+      await persist();
+      throw Object.assign(new Error('Gagal menambahkan peserta dan membuat tautan undangan; admin telah diberi tahu.'), { status: 502 });
+    }
+  } else {
+    await client.sendMessage(jid, { text: `✅ *Pendaftaran ${gameMode} terkonfirmasi*\nTim: *${entry.teamName}*\nSesi: *${session.scheduleLabel || scheduleId}*\n\nAnda sudah dimasukkan ke grup WhatsApp sesi. Simpan nomor bot ini agar pemberitahuan dan bantuan sesi dapat diterima.` });
+  }
+  await persist();
+  sendSessionFull(client, scheduleId, session);
+  return { ok: true, method: added ? 'direct' : 'invite', session: session.scheduleLabel || scheduleId, count: session.registrations.length, capacity: session.capacity };
+}
+
+export async function handleWebRegistration(client, payload) {
+  const scheduleId = String(payload?.scheduleId || '').trim();
+  const previous = sessionLocks.get(scheduleId) || Promise.resolve();
+  let release;
+  const current = new Promise((resolve) => { release = resolve; });
+  sessionLocks.set(scheduleId, current);
+  await previous;
+  try {
+    return await processWebRegistration(client, payload);
+  } finally {
+    release();
+    if (sessionLocks.get(scheduleId) === current) sessionLocks.delete(scheduleId);
+  }
+}
+
+export function linkWebSession({ scheduleId, gameMode, groupJid, label }) {
+  const all = sessions();
+  const mode = String(gameMode || '').toUpperCase();
+  if (!scheduleId || !CAPACITY[mode]) throw new Error('Format: .webslot [scheduleId] [BR|CS]');
+  const existing = all[scheduleId];
+  if (existing?.registrations?.length) throw new Error('Sesi ini sudah memiliki pendaftar dan tidak bisa ditautkan ulang.');
+  all[scheduleId] = {
+    scheduleId,
+    gameMode: mode,
+    groupJid,
+    scheduleLabel: String(label || scheduleId),
+    capacity: CAPACITY[mode],
+    registrations: [],
+    fullNotified: false,
+    opened: false,
+    linkedAt: Date.now(),
+  };
+  return all[scheduleId];
+}
+
+export function setWebMonitor(mode, groupJid) {
+  if (!['BR', 'CS'].includes(mode)) throw new Error('Mode monitor harus BR atau CS.');
+  if (!global.db?.game) global.db.game = {};
+  global.db.game[mode === 'BR' ? 'webMonitorBR' : 'webMonitorCS'] = groupJid;
+}
+
+export function verifyWebSlotToken(req) {
+  const expected = process.env.BOTWA_WEBHOOK_TOKEN || '';
+  const provided = String(req.get('authorization') || '').replace(/^Bearer\s+/i, '');
+  if (!expected || !provided) return false;
+  const a = Buffer.from(expected);
+  const b = Buffer.from(provided);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}

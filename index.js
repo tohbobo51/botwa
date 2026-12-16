@@ -24,6 +24,7 @@ import { isDokuConfigured } from './src/doku.js';
 import { dataBase, cmdDel, checkStatus } from './src/database.js';
 import { assertInstalled, customHttpsAgent } from './lib/function.js';
 import { GroupParticipantsUpdate, MessagesUpsert, Solving } from './src/message.js';
+import { resumeWebSlotTimers } from './src/web-slots.js';
 
 const require = createRequire(import.meta.url);
 const __filename = fileURLToPath(import.meta.url);
@@ -275,7 +276,10 @@ async function startNazeBot() {
 		},
 	})
 	
-	if (pairingCode && !phoneNumber && !naze.authState.creds.registered) {
+		global.naze = naze;
+		global.persistBotData = async () => { if (global.db) await database.write(global.db); };
+
+		if (pairingCode && !phoneNumber && !naze.authState.creds.registered) {
 		async function getPhoneNumber() {
 			phoneNumber = global.number_bot ? global.number_bot : process.env.BOT_NUMBER || await question('Please type your WhatsApp number : ');
 			phoneNumber = phoneNumber.replace(/[^0-9]/g, '')
@@ -343,7 +347,8 @@ async function startNazeBot() {
 				naze.end(`Unknown DisconnectReason : ${reason}|${connection}`)
 			}
 		}
-		if (connection == 'open') { loadmodule(naze);
+			if (connection == 'open') { loadmodule(naze);
+				resumeWebSlotTimers(naze);
 			console.log('Connected to : ' + JSON.stringify(naze.user, null, 2));
 			let botNumber = await naze.decodeJid(naze.user.id);
 			if (global.db?.set[botNumber] && !global.db?.set[botNumber]?.join) {

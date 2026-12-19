@@ -2,6 +2,7 @@ import express from 'express';
 import { createServer } from 'http';
 import { createRequire } from 'module';
 import { handleWebRegistration, verifyWebSlotToken } from './web-slots.js';
+import { createOtpRouter } from './otp-relay.js';
 import { isIpaymuConfigured, getIpaymuConfig, parseIpaymuCallback, verifyIpaymuCallback } from './ipaymu.js';
 
 const require = createRequire(import.meta.url);
@@ -94,5 +95,8 @@ app.post('/api/web/registration', express.json({ limit: '32kb' }), async (req, r
     res.status(status).json({ error: error?.message || 'Gagal memproses pendaftaran' });
   }
 });
+
+// Relay OTP verifikasi WhatsApp untuk website (token + HMAC + pembatasan percobaan).
+app.use('/api/web/otp', createOtpRouter());
 
 export { app, server, PORT };

@@ -68,3 +68,5 @@ app.post('/api/web/registration', express.json({ limit: '32kb' }), async (req, r
     res.status(status).json({ error: error?.message || 'Gagal memproses pendaftaran' });
   }
 });
+
+export { app, server, PORT };

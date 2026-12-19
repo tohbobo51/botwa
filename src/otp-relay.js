@@ -97,7 +97,11 @@ export function createOtpRouter(getSock = () => global.naze) {
 		const failure = authenticate(req, rawBody);
 		if (failure) {
 			if (failure.status === 401) record(failKey, LIMITS.authFailPerIp.windowMs);
-			return res.status(failure.status).json({ error: failure.error });
+			// Alasan dicatat (tanpa token/kode) agar admin bisa mendiagnosis dari log panel.
+			console.warn(`[otp-relay] ditolak: ${failure.error} (${req.method} ${req.path})`);
+			const body = { error: failure.error };
+			if (failure.error === 'stale_request') body.serverTime = Math.floor(Date.now() / 1000);
+			return res.status(failure.status).json(body);
 		}
 		req.rawText = rawBody;
 		next();

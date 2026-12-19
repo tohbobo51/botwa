@@ -2,6 +2,7 @@ import express from 'express';
 import { createServer } from 'http';
 import { createRequire } from 'module';
 import { handleWebRegistration, verifyWebSlotToken } from './web-slots.js';
+import { isIpaymuConfigured, getIpaymuConfig, parseIpaymuCallback, verifyIpaymuCallback } from './ipaymu.js';
 
 const require = createRequire(import.meta.url);
 const packageInfo = require('../package.json');
@@ -54,6 +55,31 @@ app.post('/midtrans/webhook', express.json({ limit: '16kb' }), async (req, res) 
     const status = err?.status === 401 ? 401 : 500;
     return res.status(status).json({ error: status === 401 ? 'Invalid signature' : 'Unable to process notification' });
   }
+});
+
+// iPaymu signs its normalized callback payload; preserve the raw request body until parsing.
+app.post('/ipaymu/webhook', express.raw({ type: '*/*', limit: '16kb' }), async (req, res) => {
+  try {
+    if (typeof global.ipaymuWebhookHandler !== 'function') {
+      return res.status(503).json({ error: 'Payment handler is not ready' });
+    }
+    const config = getIpaymuConfig();
+    const payload = parseIpaymuCallback(req.body, req.get('content-type') || '');
+    const signature = req.get('x-signature') || '';
+    if (!payload || !verifyIpaymuCallback(payload, signature, config.va)) {
+      return res.status(401).json({ error: 'Invalid iPaymu signature or payload' });
+    }
+    await global.ipaymuWebhookHandler({ payload });
+    return res.status(200).json({ status: 'OK' });
+  } catch (err) {
+    console.error('[iPaymu Webhook Error]', err?.message || err);
+    const status = err?.status === 401 ? 401 : !isIpaymuConfigured() ? 503 : 500;
+    return res.status(status).json({ error: status === 401 ? 'Invalid signature' : 'Unable to process notification' });
+  }
+});
+
+app.get('/ipaymu/return', (_req, res) => {
+  res.type('html').send('<!doctype html><html lang="id"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pembayaran iPaymu</title><body style="font:16px system-ui;max-width:560px;margin:15vh auto;padding:24px"><h1>Terima kasih</h1><p>iPaymu sedang mengirim konfirmasi pembayaran ke bot. Jika pembayaran berhasil, pendaftaran akan diproses otomatis. Anda dapat kembali ke WhatsApp.</p></body></html>');
 });
 
 // Jembatan privat: website memanggil endpoint ini hanya setelah pembayaran diterima.

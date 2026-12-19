@@ -99,9 +99,9 @@ Scan the QR Code or use Pairing Code, and the bot is ready to use.
 
 ---
 
-## Pembayaran Turnamen via Midtrans QRIS (Bot WhatsApp)
+## Pembayaran Turnamen via Midtrans atau iPaymu (Bot WhatsApp)
 
-Pembayaran otomatis bot memakai Midtrans Core API QRIS (acquirer GoPay). Bot memvalidasi signature, status, mata uang, dan nominal sebelum memproses peserta. Jika pembuatan QRIS otomatis gagal, pengguna diminta menggunakan QRIS statis dan mengirim bukti transfer; admin membalas `acc` atau `tolak` pada pesan bukti di grup monitor.
+Pembayaran otomatis bot dapat memakai Midtrans Core API QRIS (acquirer GoPay) atau iPaymu redirect checkout. Gateway dipilih owner dengan `.setgateway midtrans` atau `.setgateway ipaymu`; keduanya tetap tersedia, tetapi satu gateway aktif untuk order baru pada satu waktu. Bot memvalidasi notifikasi bertanda tangan dan nominal sebelum memproses peserta. Jika pembuatan checkout otomatis gagal, pengguna diminta menggunakan QRIS statis dan mengirim bukti transfer; admin membalas `acc` atau `tolak` pada pesan bukti di grup monitor.
 
 ### Environment di Pterodactyl
 
@@ -111,27 +111,42 @@ Buka **Panel Pterodactyl → server bot → Startup / Variables** (atau **Startu
 |---|---|
 | `MIDTRANS_SERVER_KEY` | Server Key dari akun Midtrans dan environment yang dipakai. Rahasiakan; jangan commit/kirim via WhatsApp. |
 | `MIDTRANS_MODE` | `sandbox` untuk pengujian, `production` untuk transaksi live. |
+| `IPAYMU_VA` | VA iPaymu dari environment Sandbox atau Production yang dipakai. |
+| `IPAYMU_API_KEY` | API Key dari environment iPaymu yang sama dengan VA. Rahasiakan. |
+| `IPAYMU_MODE` | `sandbox` atau `production`, harus cocok dengan credential iPaymu. |
+| `BOT_PUBLIC_URL` | Origin HTTPS publik bot, misalnya `https://bot.example.com`; dipakai untuk callback/return iPaymu. |
+| `PAYMENT_GATEWAY` | Gateway awal: `midtrans` (default) atau `ipaymu`; owner juga dapat menggantinya dengan `.setgateway`. |
 | `BOTWA_WEBHOOK_TOKEN` | Secret acak untuk autentikasi permintaan pendaftaran dari website; samakan nilainya dengan variable di Vercel. |
 | `PORT` | Gunakan port alokasi Pterodactyl; biarkan panel mengisi nilainya. |
 
-Jika egg/panel Anda hanya menyediakan **Git Repo Address** dan tidak menyediakan variable Midtrans, gunakan file lokal: salin `.env.example` menjadi `.env` di folder utama bot (sejajar dengan `package.json`), lalu isi `MIDTRANS_SERVER_KEY` dan `MIDTRANS_MODE` di `.env`. `dotenv` sudah dimuat oleh aplikasi. Jangan isi `.env` ke GitHub; `.gitignore` mengecualikannya. Biarkan `PORT` kosong jika Pterodactyl menyuntikkan port alokasi. Setelah mengedit file, restart bot.
+Jika egg/panel Anda hanya menyediakan **Git Repo Address** dan tidak menyediakan variable, salin `.env.example` menjadi `.env` di folder utama bot (sejajar dengan `package.json`), lalu isi credential di server tersebut. `dotenv` sudah dimuat oleh aplikasi. Jangan isi `.env` ke GitHub; `.gitignore` mengecualikannya. Biarkan `PORT` kosong jika Pterodactyl menyuntikkan port alokasi. Setelah mengedit file, restart bot.
 
-Gunakan image/egg Node.js versi 20 atau lebih baru. Startup command proyek adalah `npm start` (menjalankan `start.js`). Pastikan server mendapat alokasi port yang berjalan dan domain publik ber-HTTPS/reverse proxy mengarah ke port HTTP bot. Midtrans tidak dapat mengakses alamat panel internal atau endpoint HTTP biasa.
+Gunakan image/egg Node.js versi **20.19.0 atau lebih baru**. Startup command proyek adalah `npm start` (menjalankan `start.js`). Pastikan server mendapat alokasi port yang berjalan dan domain publik ber-HTTPS/reverse proxy mengarah ke port HTTP bot. Provider pembayaran tidak dapat mengakses alamat panel internal.
 
 ### Pasang webhook dan mode
 
 1. Arahkan domain HTTPS ke port alokasi bot dan pastikan `https://DOMAIN-BOT/` merespons.
-2. Di dashboard Midtrans, bagian pengaturan notifikasi pembayaran, set **Payment Notification URL** ke `https://DOMAIN-BOT/midtrans/webhook`.
-3. Cocokkan mode: Server Key sandbox + `MIDTRANS_MODE=sandbox` untuk pengujian, atau Server Key production + `MIDTRANS_MODE=production` untuk live. Aktifkan metode QRIS GoPay pada akun Midtrans.
-4. Restart server setelah menyimpan variable. Chat pribadi bot sebagai owner: kirim `.adminmenu` untuk membuka panel tombol pembayaran/monitor/status, atau gunakan command langsung `.setmidtrans`, `.setmode auto` atau `.setmode manual`.
+2. Di dashboard Midtrans, set **Payment Notification URL** ke `https://DOMAIN-BOT/midtrans/webhook`. Untuk iPaymu, lihat bagian Tunnel di bawah dan daftarkan `https://DOMAIN-BOT/ipaymu/webhook` di environment yang sesuai.
+3. Cocokkan mode Midtrans: Server Key sandbox + `MIDTRANS_MODE=sandbox` untuk pengujian, atau Server Key production + `MIDTRANS_MODE=production` untuk live. Aktifkan metode QRIS GoPay pada akun Midtrans.
+4. Restart setelah menyimpan variable. Owner dapat memakai `.adminmenu`, `.setmidtrans`, `.setipaymu`, `.setgateway midtrans|ipaymu`, `.setmode auto|manual`, dan `.infomode`.
 5. Di grup monitor BR jalankan `.webmonitor BR`; di grup monitor CS jalankan `.webmonitor CS`. Owner memilih monitor bagi pendaftaran WhatsApp dengan `.setgame BR` atau `.setgame CS`. Bukti manual masuk ke monitor mode tersebut; jika belum dikonfigurasi, dipakai grup umum `.monitor`.
 6. Atur harga opsional: `.setharga 11 10000`, `.setharga 33 10000`, `.setharga 44 10000`. Gunakan `.infomode` untuk memeriksa status.
 
-`.setmode auto` membuat QRIS dinamis; peserta diproses setelah notifikasi pembayaran sukses tervalidasi. `.setmode manual` menampilkan QRIS statis (`src/media/qris.jpg`), contoh bukti (`src/media/contoh_tf.jpg`), lalu meminta gambar bukti dan nama pengirim. Admin membalas `acc` atau `tolak` **dengan reply ke bukti** di monitor group. Bila QRIS Midtrans gagal dibuat saat mode auto, bot beralih ke alur bukti manual. Tombol `.adminmenu` hanya untuk owner dan menyediakan panel singkat untuk pembayaran, monitor BR/CS, serta status; command lama tetap tersedia. Uji seluruh jalur di sandbox sebelum mengganti ke production.
+`.setgateway midtrans` memilih QRIS dinamis Midtrans; `.setgateway ipaymu` memilih iPaymu checkout. Setelah memilih gateway dan mengisi credential yang sesuai, aktifkan `.setmode auto`. Pembayaran baru diproses setelah callback provider yang signature dan nominalnya valid. `.setmode manual` tetap menggunakan QRIS statis (`src/media/qris.jpg`) dan bukti transfer. Uji seluruh jalur di sandbox sebelum mengganti ke production.
 
-Pembayaran website Hitung Point memakai integrasi Midtrans yang terpisah: variable situs disetel di **Vercel → Project → Settings → Environment Variables**, bukan di Pterodactyl. URL callback website ialah `https://warungft.my.id/api/midtrans/notification`; URL callback bot WhatsApp ialah `/midtrans/webhook` pada domain bot.
+### iPaymu bot melalui Cloudflare Tunnel
 
-Jembatan pendaftaran website ke bot adalah alur terpisah dari callback Midtrans. Di Vercel, set `BOTWA_WEBHOOK_URL=https://DOMAIN-BOT/api/web/registration` dan `BOTWA_WEBHOOK_TOKEN` dengan nilai identik pada `.env` bot Pterodactyl. Buat token acak panjang, jangan commit ke GitHub, lalu restart bot dan redeploy Vercel. Setelah admin/otomasi website menerima pendaftaran yang telah dibayar, website mengirim data peserta ke endpoint bot. Untuk setiap jadwal, owner tetap perlu menautkan grup WhatsApp yang benar dengan `.webslot [SCHEDULE_ID] [BR|CS]` di dalam grup tersebut.
+Cloudflare Tunnel menerbitkan hostname HTTPS publik yang diarahkan ke service lokal. Buat **named Tunnel** di Cloudflare Zero Trust, jalankan `cloudflared` terus-menerus pada host yang dapat menjangkau port HTTP bot, lalu tambahkan Published application/Public Hostname, misalnya `bot.example.com` → `http://127.0.0.1:<PORT>` jika connector berjalan pada lingkungan yang sama. Jika connector ada di host/container lain, gunakan alamat internal yang benar-benar dapat dijangkau dari sana. Tunnel harus tetap online; Quick Tunnel sementara tidak cocok untuk URL callback produksi. Jangan pasang Cloudflare Access yang meminta login pada hostname/path callback pembayaran.
+
+Di Pterodactyl, isi `BOT_PUBLIC_URL=https://bot.example.com`, lalu `IPAYMU_VA`, `IPAYMU_API_KEY`, dan `IPAYMU_MODE=sandbox` dari dashboard Sandbox iPaymu. Jangan tempelkan secret di chat atau commit ke GitHub. Restart bot dan pastikan `https://bot.example.com/` mengembalikan respons health bot. Di pengaturan integrasi iPaymu untuk environment yang sama, daftarkan callback bot `https://bot.example.com/ipaymu/webhook`. Setelah itu owner jalankan `.setipaymu`, `.setgateway ipaymu`, lalu `.setmode auto`. Pembeli menerima link checkout; pemrosesan peserta menunggu callback server, bukan halaman return browser.
+
+Untuk live, tukar ke VA/API Key Production dan `IPAYMU_MODE=production`, lalu daftarkan hostname/callback yang stabil untuk Production juga. Jangan menguji transaksi live sampai callback Sandbox dan alur masuk grup berhasil.
+
+### Menghubungkan website ke bot
+
+Pembayaran website berjalan terpisah dari pembayaran WhatsApp. Aplikasi web mengirim callback pembayaran ke route web sendiri: `https://warungft.my.id/api/ipaymu/callback` untuk iPaymu atau `https://warungft.my.id/api/midtrans/notification` untuk Midtrans. URL `.../ipaymu/webhook` pada Tunnel **khusus pembayaran iPaymu yang dibuat bot**; jangan mengganti callback website dengan URL bot.
+
+Untuk jembatan website → bot, di **Vercel → Project → Settings → Environment Variables** set `BOTWA_WEBHOOK_URL=https://bot.example.com/api/web/registration` dan `BOTWA_WEBHOOK_TOKEN` dengan nilai acak panjang yang sama seperti `BOTWA_WEBHOOK_TOKEN` di Pterodactyl. Setelah mengubah env, redeploy Vercel dan restart bot bila env bot berubah. Setelah pendaftaran website dibayar/dikonfirmasi di sisi website, website memanggil endpoint privat bot melalui hostname Tunnel. Untuk setiap jadwal, owner tetap menautkan grup yang benar dengan `.webslot [SCHEDULE_ID] [BR|CS]` di grup tersebut. Pastikan service Tunnel dapat mencapai port bot dan tunnel tetap aktif.
 
 ## 🌐 API Integration
 

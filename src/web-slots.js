@@ -237,7 +237,7 @@ export async function handleWebRegistration(client, payload) {
   }
 }
 
-export function linkWebSession({ scheduleId, gameMode, groupJid, label }) {
+export function linkWebSession({ scheduleId, gameMode, groupJid, label, capacity }) {
   const all = sessions();
   const mode = String(gameMode || '').toUpperCase();
   if (!scheduleId || !CAPACITY[mode]) throw new Error('Format: .webslot [scheduleId] [BR|CS]');
@@ -248,7 +248,7 @@ export function linkWebSession({ scheduleId, gameMode, groupJid, label }) {
     gameMode: mode,
     groupJid,
     scheduleLabel: String(label || scheduleId),
-    capacity: CAPACITY[mode],
+    capacity: Number.isInteger(Number(capacity)) && Number(capacity) > 0 ? Number(capacity) : CAPACITY[mode],
     capacityReached: false,
     registrations: [],
     fullNotified: false,

@@ -46,3 +46,9 @@ Di Pterodactyl untuk bot, atur:
 Jembatan ini aktif setelah website dan bot dideploy serta environment URL/token diatur. Source code tidak mengubah environment/deployment produksi.
 
 Website mencatat kegagalan pemanggilan webhook ke log server, tetapi saat ini belum memiliki outbox/retry otomatis. Jika pembayaran/pendaftaran sudah diterima di website namun peserta tidak diproses bot, periksa log deployment Vercel dan log bot, pastikan sesi tertaut serta token cocok, kemudian lakukan penanganan atau pemrosesan ulang secara manual. Jangan menganggap status pendaftaran yang diterima berarti bot telah berhasil menambahkan peserta.
+
+## Pendaftaran WhatsApp dengan tombol (mengikuti website)
+
+- Peserta mengetik `daftar` di chat pribadi bot. Bot menampilkan tombol **Daftar BR** dan **Daftar CS**, lalu daftar jadwal terbuka dari website (sisa slot dan biaya). Setelah memilih jadwal, peserta mengirim `NAMA TIM | NICK PERWAKILAN`, membayar lewat QRIS, dan mengirim foto bukti. Semua data dibaca dan ditulis lewat `/api/bot/whatsapp/slots`.
+- Bot tidak menyimpan harga, slot, atau kuota sendiri. Perintah lama (`.setharga`, `.setgame`, `.addgrub`, `.delgrub`, `.listgrub`, `.resettur`, `.setmode`, `.setgateway`, `.infomode`, `.close/.open daftar`) dinonaktifkan dan hanya menampilkan petunjuk ke website.
+- Di dalam grup sesi, owner mengetik `.webslot` tanpa argumen untuk memilih jadwal dari website dengan tombol. Mode dan kapasitas ikut jadwal website.

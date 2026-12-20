@@ -1,0 +1,174 @@
+// Pendaftaran peserta lewat WhatsApp dengan tombol. Semua data (jadwal, mode BR/CS, kuota, biaya,
+// status bayar) diambil dari website; bot tidak menyimpan harga atau slot sendiri.
+import { listWebsiteSchedules, registerWebsiteSlot, submitWebsiteProof } from './website-slots-client.js';
+
+const FLOW_TTL_MS = 10 * 60 * 1000;
+const MAX_ROWS = 10; // batas baris satu daftar pilihan WhatsApp
+const flows = new Map(); // nomor -> { step: 'team' | 'proof', ... }
+const lastLists = new Map(); // nomor -> { ids: string[], mode, at }
+
+const rupiah = (n) => `Rp${Number(n || 0).toLocaleString('id-ID')}`;
+const phoneOf = (m) => String(m.sender || '').split('@')[0];
+
+function getFlow(phone, step) {
+	const flow = flows.get(phone);
+	if (!flow) return null;
+	if (Date.now() - flow.at > FLOW_TTL_MS) { flows.delete(phone); return null; }
+	return !step || flow.step === step ? flow : null;
+}
+
+const quick = (text, id) => ({ name: 'quick_reply', buttonParamsJson: { display_text: text, id } });
+
+export async function startRegistration(naze, m, prefix) {
+	flows.delete(phoneOf(m));
+	await naze.sendListMsg(m.chat, {
+		title: 'DAFTAR TURNAMEN',
+		subtitle: 'Jadwal dan harga mengikuti website',
+		text: 'Pilih jenis turnamen yang ingin kamu ikuti. Setelah itu kamu bisa memilih jadwal dan slot yang tersedia.',
+		footer: 'WarungFT · Pendaftaran',
+		buttons: [
+			quick('Daftar BR (Battle Royal)', `${prefix}regmode BR`),
+			quick('Daftar CS (Clash Squad)', `${prefix}regmode CS`),
+			{ name: 'cta_url', buttonParamsJson: { display_text: 'Daftar lewat website', url: 'https://warungft.my.id/daftar', merchant_url: 'https://warungft.my.id/daftar' } },
+		],
+	}, { quoted: m });
+}
+
+export async function showSchedules(naze, m, prefix, modeArg) {
+	const mode = String(modeArg || '').toUpperCase();
+	if (!['BR', 'CS'].includes(mode)) return startRegistration(naze, m, prefix);
+	let data;
+	try {
+		data = await listWebsiteSchedules(phoneOf(m));
+	} catch (error) {
+		return m.reply(`❌ Jadwal belum bisa dimuat: ${error.message}\nCoba lagi sebentar lagi atau daftar lewat https://warungft.my.id/daftar`);
+	}
+	const open = (data.schedules || []).filter((s) => s.gameMode === mode && s.remaining > 0);
+	if (!open.length) {
+		return naze.sendListMsg(m.chat, {
+			title: `JADWAL ${mode}`,
+			text: `Belum ada jadwal ${mode} yang dibuka atau semua slot sudah penuh.\nPantau jadwal terbaru di website.`,
+			footer: 'WarungFT · Pendaftaran',
+			buttons: [
+				quick(mode === 'BR' ? 'Lihat jadwal CS' : 'Lihat jadwal BR', `${prefix}regmode ${mode === 'BR' ? 'CS' : 'BR'}`),
+				{ name: 'cta_url', buttonParamsJson: { display_text: 'Buka website', url: 'https://warungft.my.id/daftar', merchant_url: 'https://warungft.my.id/daftar' } },
+			],
+		}, { quoted: m });
+	}
+	const shown = open.slice(0, MAX_ROWS);
+	lastLists.set(phoneOf(m), { ids: shown.map((s) => s.id), mode, at: Date.now() });
+	const rows = shown.map((s, i) => ({
+		header: `${i + 1}`,
+		title: `${s.code} · ${s.slotDate} ${s.slotTime} WIB`.slice(0, 24),
+		description: `Sisa ${s.remaining}/${s.maxSlots} slot · ${rupiah(s.fee)}`.slice(0, 72),
+		id: `${prefix}regjadwal ${s.id}`,
+	}));
+	await naze.sendListMsg(m.chat, {
+		title: `JADWAL ${mode}`,
+		subtitle: 'Sesuai jadwal di website',
+		text: `Pilih jadwal ${mode} yang kamu mau:\n\n${shown.map((s, i) => `${i + 1}. *${s.code}* — ${s.slotDate} ${s.slotTime} WIB\n   Sisa ${s.remaining}/${s.maxSlots} · ${rupiah(s.fee)}`).join('\n')}${open.length > shown.length ? `\n\n_Menampilkan ${shown.length} dari ${open.length} jadwal. Sisanya ada di website._` : ''}\n\nKalau tombol tidak muncul, ketik *${prefix}regjadwal NOMOR* (contoh: ${prefix}regjadwal 1).`,
+		footer: 'WarungFT · Pendaftaran',
+		buttons: [
+			{ name: 'single_select', buttonParamsJson: { title: 'Pilih jadwal', sections: [{ title: `Jadwal ${mode}`, rows }] } },
+			quick('⬅️ Kembali', `${prefix}daftar`),
+		],
+	}, { quoted: m });
+}
+
+export async function chooseSchedule(naze, m, prefix, arg) {
+	const phone = phoneOf(m);
+	let scheduleId = String(arg || '').trim();
+	if (/^\d{1,2}$/.test(scheduleId)) {
+		const list = lastLists.get(phone);
+		scheduleId = list && Date.now() - list.at < FLOW_TTL_MS ? list.ids[Number(scheduleId) - 1] : '';
+		if (!scheduleId) return m.reply(`Daftar jadwal sudah kedaluwarsa. Ketik *daftar* untuk mulai lagi.`);
+	}
+	if (!scheduleId) return startRegistration(naze, m, prefix);
+	let schedule;
+	try {
+		const data = await listWebsiteSchedules(phone);
+		schedule = (data.schedules || []).find((s) => s.id === scheduleId);
+	} catch (error) {
+		return m.reply(`❌ Jadwal belum bisa dimuat: ${error.message}`);
+	}
+	if (!schedule) return m.reply('Jadwal itu sudah ditutup atau tidak ditemukan. Ketik *daftar* untuk melihat jadwal terbaru.');
+	if (schedule.remaining <= 0) return m.reply('Maaf, slot jadwal itu sudah penuh. Ketik *daftar* untuk memilih jadwal lain.');
+	flows.set(phone, { step: 'team', scheduleId: schedule.id, label: `${schedule.code} ${schedule.slotDate} ${schedule.slotTime}`, mode: schedule.gameMode, at: Date.now() });
+	await naze.sendListMsg(m.chat, {
+		title: 'DATA TIM',
+		text: [
+			`Jadwal terpilih: *${schedule.code}* (${schedule.gameMode})`,
+			`${schedule.slotDate} ${schedule.slotTime} WIB · ${rupiah(schedule.fee)} · sisa ${schedule.remaining}/${schedule.maxSlots}`,
+			'',
+			'Sekarang kirim *nama tim* dan *nick perwakilan* dalam satu pesan, dipisah tanda |',
+			'',
+			'Contoh:',
+			'RRQ Hoshi | Budi07',
+		].join('\n'),
+		footer: 'Batas waktu 10 menit',
+		buttons: [quick('Batal', `${prefix}regbatal`)],
+	}, { quoted: m });
+}
+
+export function cancelRegistration(m) {
+	flows.delete(phoneOf(m));
+	return m.reply('Pendaftaran dibatalkan. Ketik *daftar* kapan saja untuk memulai lagi.');
+}
+
+// Pesan teks biasa saat menunggu nama tim. Mengembalikan true bila pesan sudah ditangani.
+export async function handleRegistrationText(naze, m, body, prefix, isCmd) {
+	const phone = phoneOf(m);
+	const flow = getFlow(phone, 'team');
+	if (!flow || isCmd || !body || m.type === 'imageMessage') return false;
+	const fields = body.split(/[|\n]/).map((v) => v.trim()).filter(Boolean);
+	if (fields.length !== 2 || fields[0].length < 3 || fields[0].length > 30 || fields[1].length < 2 || fields[1].length > 20) {
+		await m.reply('Format belum sesuai. Kirim: *NAMA TIM | NICK PERWAKILAN*\n(nama tim 3–30 karakter, nick 2–20 karakter)\nContoh: RRQ Hoshi | Budi07');
+		return true;
+	}
+	try {
+		const result = await registerWebsiteSlot({ phone, userName: m.pushName || 'WhatsApp', scheduleId: flow.scheduleId, teamName: fields[0], representative: fields[1] });
+		const r = result.registration;
+		flows.set(phone, { step: 'proof', code: r.code, at: Date.now() });
+		const lines = [
+			'✅ *Slot berhasil ditahan*',
+			`Tim: *${r.teamName}* (${r.representative})`,
+			`Jadwal: *${r.scheduleCode}* — ${r.slotDate} ${r.slotTime} WIB`,
+			`Biaya: *${rupiah(r.fee)}*`,
+			`Kode pendaftaran: *${r.code}*`,
+			...(result.merchantName ? [`Merchant: ${result.merchantName}`] : []),
+			'',
+			`Bayar sesuai biaya${result.qrisImage ? ' lewat QRIS di atas' : ' (lihat QRIS di https://warungft.my.id/daftar)'}, lalu *kirim foto bukti pembayaran di chat ini*. Tidak perlu mengetik apa pun.`,
+			`Slot ditahan ${result.holdMinutes || 15} menit. Admin akan memverifikasi, dan kamu otomatis dimasukkan ke grup setelah diterima.`,
+		];
+		const match = result.qrisImage && /^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/.exec(result.qrisImage);
+		if (match) await naze.sendMessage(m.chat, { image: Buffer.from(match[2], 'base64'), caption: lines.join('\n') }, { quoted: m });
+		else await m.reply(lines.join('\n'));
+		await naze.sendListMsg(m.chat, {
+			title: 'LANGKAH BERIKUTNYA',
+			text: 'Kirim foto bukti pembayaran sekarang, atau cek status pendaftaranmu.',
+			footer: 'Kode: ' + r.code,
+			buttons: [quick('Cek status', `${prefix}statusweb`)],
+		}, { quoted: m });
+	} catch (error) {
+		flows.delete(phone);
+		await m.reply(`❌ ${error.message}\n\nKetik *daftar* untuk memilih jadwal lagi.`);
+	}
+	return true;
+}
+
+// Foto setelah pendaftaran = bukti pembayaran. Mengembalikan true bila ditangani.
+export async function handleProofImage(naze, m) {
+	const phone = phoneOf(m);
+	const flow = getFlow(phone, 'proof');
+	if (!flow || m.type !== 'imageMessage') return false;
+	try {
+		const image = await naze.downloadMediaMessage(m);
+		const mime = /^image\/(png|jpeg|jpg|webp)$/i.test(m.msg?.mimetype || '') ? m.msg.mimetype : 'image/jpeg';
+		const result = await submitWebsiteProof({ phone, code: flow.code, dataUrl: `data:${mime};base64,${Buffer.from(image).toString('base64')}` });
+		flows.delete(phone);
+		await m.reply(`🕐 Bukti pembayaran untuk *${result.registration.teamName}* sudah diterima dan menunggu verifikasi admin.\nStatus: *${result.paymentStatus}*. Kamu akan otomatis dimasukkan ke grup setelah diterima.`);
+	} catch (error) {
+		await m.reply(`❌ ${error.message}\nKirim ulang fotonya, atau pakai *.buktiweb ${flow.code}* dengan foto.`);
+	}
+	return true;
+}

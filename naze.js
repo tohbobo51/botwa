@@ -84,7 +84,9 @@ const casesArray = [...fileContent.matchAll(/case\s+['"]([^'"]+)['"]/g)].map(mat
 
 const naze = async (naze, m, msg, store) => {
 	if (!global.db) global.db = {};
-	global.db.cases = global.db.cases || casesArray;
+	// Selalu ikuti kode terbaru; jangan pakai daftar lama yang tersimpan di database
+	// (dulu menyebabkan perintah baru seperti regmode dianggap "Command Tidak Ditemukan")
+	global.db.cases = casesArray;
 	const cases = global.db.cases;
 
 	await LoadDataBase(naze, m);

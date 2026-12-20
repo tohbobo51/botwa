@@ -14,9 +14,13 @@ async function request(path, body) {
   return result
 }
 
-export function listWebsiteSchedules(phone) {
-  const suffix = phone ? `?phone=${encodeURIComponent(phone)}` : ''
-  return request(`/api/bot/whatsapp/slots${suffix}`)
+// all: true → ikut jadwal yang tutup/penuh (lengkap dengan alasan), sama seperti halaman Daftar Slot di website
+export function listWebsiteSchedules(phone, { all = false } = {}) {
+  const params = new URLSearchParams()
+  if (phone) params.set('phone', phone)
+  if (all) params.set('all', '1')
+  const query = params.toString()
+  return request(`/api/bot/whatsapp/slots${query ? `?${query}` : ''}`)
 }
 
 export async function getWebsiteSchedule(scheduleId) {

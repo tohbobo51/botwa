@@ -43,7 +43,7 @@ import { rdGame, iGame, tGame, gameSlot, gameCasinoSolo, gameSamgongSolo, gameMe
 import { toBuffer } from 'qrcode';
 import { createQrisOrder, isMidtransConfigured, verifyMidtransNotification, amountMatches } from './src/midtrans.js';
 import { createIpaymuPayment, isIpaymuConfigured } from './src/ipaymu.js';
-import { linkWebSession, setWebMonitor, startBrTimer } from './src/web-slots.js';
+import { linkWebSession, setWebMonitor, startBrTimer, unlinkWebSession } from './src/web-slots.js';
 import { getWebsiteSchedule, listWebsiteSchedules, registerWebsiteSlot, submitWebsiteProof } from './src/website-slots-client.js';
 import { startRegistration, showSchedules, chooseSchedule, cancelRegistration, handleRegistrationText, handleProofImage } from './src/wa-register.js';
 import { buildMainMenu, buildParticipantGuide, buildOwnerGuide, buildPaymentInfo } from './src/guide-menus.js';
@@ -1632,15 +1632,15 @@ if (_wasAdded) {
 					if (!m.isGroup) return m.reply('Jalankan perintah ini di dalam grup sesi yang akan dipakai.');
 					if (!m.isBotAdmin) return m.reply('Jadikan bot admin grup terlebih dahulu agar dapat menutup dan membuka grup sesi.');
 					let websiteSchedules = [];
-					if (!String(args[0] || '').trim()) try { websiteSchedules = (await listWebsiteSchedules()).schedules || []; } catch (error) { return m.reply(`❌ Jadwal website belum bisa dimuat: ${error.message}`); }
+					if (!String(args[0] || '').trim()) try { websiteSchedules = (await listWebsiteSchedules(undefined, { all: true })).schedules || []; } catch (error) { return m.reply(`❌ Jadwal website belum bisa dimuat: ${error.message}`); }
 					const scheduleId = String(args[0] || '').trim();
 					if (!scheduleId) {
 						// Tanpa argumen: tampilkan jadwal dari website sebagai tombol pilihan.
 						if (!websiteSchedules.length) return m.reply('Belum ada jadwal terbuka di website. Buat jadwal dulu di panel admin web.');
-						const _rows = websiteSchedules.slice(0, 10).map((s) => ({ title: `${s.gameMode} · ${s.code} ${s.slotDate} ${s.slotTime}`.slice(0, 24), description: `Kapasitas ${s.maxSlots} tim · sisa ${s.remaining}`.slice(0, 72), id: `${prefix}webslot ${s.id}` }));
+						const _rows = websiteSchedules.slice(0, 10).map((s) => ({ title: `${s.gameMode} · ${s.code} ${s.slotDate} ${s.slotTime}`.slice(0, 24), description: (s.open === false ? `TUTUP · ${s.closedReason || 'ditutup'} · kapasitas ${s.maxSlots}` : `Kapasitas ${s.maxSlots} tim · sisa ${s.remaining}`).slice(0, 72), id: `${prefix}webslot ${s.id}` }));
 						return naze.sendListMsg(m.chat, {
 							title: 'HUBUNGKAN GRUP KE JADWAL',
-							text: 'Pilih jadwal dari website untuk grup ini. Mode (BR/CS) dan kapasitas ikut jadwal di website.\n\n' + websiteSchedules.slice(0, 10).map((s, i) => `${i + 1}. ${s.gameMode} · *${s.code}* ${s.slotDate} ${s.slotTime} (kapasitas ${s.maxSlots})`).join('\n'),
+							text: 'Pilih jadwal dari website untuk grup ini. Mode (BR/CS) dan kapasitas ikut jadwal di website.\n\n' + websiteSchedules.slice(0, 10).map((s, i) => `${i + 1}. ${s.gameMode} · *${s.code}* ${s.slotDate} ${s.slotTime} (kapasitas ${s.maxSlots})${s.open === false ? ` — TUTUP: ${s.closedReason || 'ditutup'}` : ''}`).join('\n'),
 							footer: 'Grup akan ditutup sampai sesi penuh',
 							buttons: [{ name: 'single_select', buttonParamsJson: { title: 'Pilih jadwal', sections: [{ title: 'Jadwal website', rows: _rows }] } }],
 						}, { quoted: m });
@@ -1656,6 +1656,35 @@ if (_wasAdded) {
 							if (typeof global.persistBotData === 'function') await global.persistBotData();
 							const _daily = schedule.cycleId ? '\n\n🔁 Jadwal ini berasal dari *siklus harian*: grup ini berlaku otomatis setiap hari. Saat pendaftaran pertama hari baru masuk, peserta hari sebelumnya dikeluarkan dan grup ditutup lagi.' : '';
 							return m.reply(`✅ Grup ditautkan ke jadwal *${schedule.code}* (${schedule.gameMode}) — ${schedule.slotDate} ${schedule.slotTime} WIB.\nKapasitas: ${schedule.maxSlots} tim (mengikuti website). Grup ditutup untuk chat peserta sampai sesi penuh.${_daily}`);
+					} catch (error) {
+						return m.reply(`❌ ${error.message}`);
+					}
+				}
+				break
+
+				case 'webunlink': case 'hapushubungan': {
+					if (!isCreator) return m.reply(global.mess.owner);
+					if (!m.isGroup) return m.reply('Jalankan perintah ini di dalam grup yang ingin dihapus hubungannya ke jadwal.');
+					const _unlinkEntry = Object.entries(db.game?.webSlotSessions || {}).find(([, session]) => session.groupJid === m.chat);
+					if (!_unlinkEntry) return m.reply('ℹ️ Grup ini tidak tertaut ke jadwal mana pun, jadi tidak ada yang perlu dihapus.');
+					const _unlinkSession = _unlinkEntry[1];
+					if (String(args[0] || '').toLowerCase() !== 'ya') {
+						const _count = (_unlinkSession.registrations || []).length;
+						return naze.sendListMsg(m.chat, {
+							title: 'HAPUS HUBUNGAN GRUP',
+							text: `Grup ini tertaut ke *${_unlinkSession.scheduleLabel || _unlinkEntry[0]}* (${_unlinkSession.gameMode}).\nPeserta tercatat di bot: ${_count}.\n\nKalau dihapus, bot berhenti mengelola grup ini dan grup dibuka kembali. Data pendaftaran di website tidak berubah. Setelah itu kamu bisa menghubungkan ulang dengan *${prefix}webslot*.`,
+							footer: 'Hanya owner',
+							buttons: [
+								{ name: 'quick_reply', buttonParamsJson: { display_text: '🗑️ Ya, hapus hubungan', id: `${prefix}webunlink ya` } },
+								{ name: 'quick_reply', buttonParamsJson: { display_text: 'Batal', id: `${prefix}adminmenu` } },
+							],
+						}, { quoted: m });
+					}
+					try {
+						const _gone = unlinkWebSession(m.chat);
+						if (typeof global.persistBotData === 'function') await global.persistBotData();
+						await naze.groupSettingUpdate(m.chat, 'not_announcement').catch(() => {});
+						return m.reply(`✅ Hubungan grup ini ke *${_gone?.session?.scheduleLabel || 'jadwal'}* sudah dihapus. Grup dibuka kembali.\nHubungkan ulang kapan saja dengan *${prefix}webslot*.`);
 					} catch (error) {
 						return m.reply(`❌ ${error.message}`);
 					}
@@ -1688,94 +1717,8 @@ if (_wasAdded) {
 					}
 					break
 
-				// Daftarkan Grup Turnamen
-			case 'addgrub': {
-				const _webManaged = 'ℹ️ Fitur ini sekarang diatur lewat *website*.\nJadwal, kuota, harga, dan mode BR/CS dibuat di panel admin web (https://warungft.my.id), bot otomatis mengikuti.\n\nUntuk menghubungkan grup ke sebuah jadwal, ketik *' + prefix + 'webslot* di dalam grupnya.';
-				return m.reply(_webManaged);
-				if (!isCreator) return m.reply(global.mess.owner);
-				if (!m.isGroup) return m.reply('Jalankan perintah ini di dalam grup yang ingin didaftarkan!\nContoh: *.addgrub NamaGrup 11*');
-				if (!args[0]) return m.reply('Format: *.addgrub [nama] [slot]*\nContoh: .addgrub GrupA 11\nSlot: 11, 33, 44');
-				const grubSlot = args[args.length - 1];
-				if (!/^(11|33|44)$/.test(grubSlot)) return m.reply('Slot tidak valid! Gunakan: *11*, *33*, atau *44*');
-				const grubNama = args.length > 1 ? args.slice(0, -1).join(' ') : args[0];
-				if (!set.tournamentGroups) set.tournamentGroups = [];
-				const existing = set.tournamentGroups.find(g => g.jid === m.chat);
-				if (existing) return m.reply(`Grup ini sudah terdaftar sebagai *${existing.name}* (Slot ${existing.slot})\nJumlah peserta: ${existing.count}/4`);
-				set.tournamentGroups.push({ jid: m.chat, name: grubNama, slot: grubSlot, count: 0, participants: [] });
-				await m.reply(`✅ Grup *${grubNama}* berhasil didaftarkan untuk slot *${grubSlot}*!\nKapasitas: 0/4 peserta`);
-			}
-			break
 
-			// Buka/Tutup Slot & Daftar (tutup/buka/close/open)
-			case 'tutup':
-			case 'buka':
-			case 'close':
-			case 'open': {
-				if (['daftar', '11', '33', '44'].includes(String(args[0] || '').toLowerCase())) return m.reply('ℹ️ Buka/tutup pendaftaran sekarang diatur lewat website: tutup atau buka jadwal di panel admin web (https://warungft.my.id).');
-				if (!isCreator) return m.reply(global.mess.owner);
-				const _tbCmd = command.toLowerCase();
-				const _tbArg = (args[0] || '').trim().toLowerCase();
-				// Fix: 'open' dan 'buka' = buka; 'close' dan 'tutup' = tutup
-				const _tbOpen = _tbCmd === 'buka' || _tbCmd === 'open';
-				const _tbIcon = _tbOpen ? '✅' : '⛔';
-				const _tbStatus = _tbOpen ? 'DIBUKA' : 'DITUTUP';
-				if (!_tbArg || _tbArg === 'daftar') {
-					set.tournamentOpen = _tbOpen;
-					await m.reply(`${_tbIcon} *Pendaftaran turnamen ${_tbStatus}.*\n${_tbOpen ? 'Peserta sekarang bisa ketik *daftar* untuk mendaftar.' : 'Tidak ada peserta baru yang bisa mendaftar sampai dibuka kembali.'}`);
-				} else if (['11','33','44'].includes(_tbArg)) {
-					if (!set.slotOpen) set.slotOpen = { '11': true, '33': true, '44': true };
-					set.slotOpen[_tbArg] = _tbOpen;
-					await m.reply(`${_tbIcon} *Slot ${_tbArg} ${_tbStatus}.*\n${_tbOpen ? `Peserta bisa memilih slot ${_tbArg} saat mendaftar.` : `Slot ${_tbArg} tidak tersedia untuk pendaftar baru.`}`);
-				} else {
-					await m.reply(`Format salah!\n\nCara penggunaan:\n• *.close daftar* / *.tutup daftar* — tutup semua pendaftaran\n• *.open daftar* / *.buka daftar* — buka semua pendaftaran\n• *.close 11* / *.tutup 11* — tutup slot 11\n• *.open 33* / *.buka 33* — buka slot 33\n• *.close 44* / *.tutup 44* — tutup slot 44`);
-				}
-				break;
-			}
 
-			case 'listgrub': {
-				const _webManaged = 'ℹ️ Fitur ini sekarang diatur lewat *website*.\nJadwal, kuota, harga, dan mode BR/CS dibuat di panel admin web (https://warungft.my.id), bot otomatis mengikuti.\n\nUntuk menghubungkan grup ke sebuah jadwal, ketik *' + prefix + 'webslot* di dalam grupnya.';
-				return m.reply(_webManaged);
-				if (!isCreator) return m.reply(global.mess.owner);
-				if (!set.tournamentGroups || set.tournamentGroups.length === 0) return m.reply('Belum ada grup turnamen yang terdaftar.\nTambahkan dengan: *.addgrub [nama] [slot]*');
-				const bySlot = { '11': [], '33': [], '44': [] };
-				const _now = Date.now();
-				set.tournamentGroups.forEach((g, i) => {
-					// Bersihkan pending yang expired sebelum hitung
-					if (g.pendingJoin) g.pendingJoin = g.pendingJoin.filter(p => p.expireAt > _now);
-					const _joined = (g.joined || g.participants || []).length;
-					const _pending = (g.pendingJoin || []).length;
-					const _total = _joined + _pending;
-					// Sync count field
-					g.count = _total;
-					let statusLine = '';
-					if (_joined >= 4) statusLine = ' 🔴 *[FULL]*';
-					else if (_total >= 4 && _pending > 0) statusLine = ' 🟠 *[FULL - pending]*';
-					else if (_total === 3) statusLine = ' 🟡 *[1 slot tersisa]*';
-					else if (_total === 0) statusLine = ' 🟢 *[Kosong]*';
-					else statusLine = ` 🟢 *[${4 - _total} slot tersisa]*`;
-					let line = `*${i + 1}.* ${g.name} — ${_total}/4${statusLine}`;
-					if (_pending > 0) line += `\n    ✅ Join: ${_joined} | ⏳ Pending invite: ${_pending}`;
-					const slotStatus = g.slot in (set.slotOpen || {}) ? (set.slotOpen[g.slot] ? '' : ' ⛔') : '';
-					line = line + slotStatus;
-					bySlot[g.slot]?.push(line);
-				});
-				let teks = '╔══════════════════════╗\n║  📋 *DAFTAR GRUP TURNAMEN*  ║\n╚══════════════════════╝\n';
-				const slotStatusText = { '11': '', '33': '', '44': '' };
-				for (const s of ['11','33','44']) {
-					slotStatusText[s] = set.slotOpen?.[s] === false ? ' ⛔ *DITUTUP*' : '';
-				}
-				for (const slot of ['11', '33', '44']) {
-					teks += `\n*[ Slot ${slot}${slotStatusText[slot]} ]*\n`;
-					if (bySlot[slot].length > 0) {
-						teks += bySlot[slot].join('\n') + '\n';
-					} else {
-						teks += '_Belum ada grup_\n';
-					}
-				}
-				teks += '\n🟢 = tersedia | 🟡 = hampir penuh | 🟠 = pending | 🔴 = penuh | ⛔ = slot ditutup';
-				await m.reply(teks);
-			}
-			break
 
 				// ── Panel Admin ─────────────────────────────────────────────────────
 				case 'adminmenu': case 'menuadmin': {
@@ -1788,18 +1731,20 @@ if (_wasAdded) {
 						'Jadwal, kuota, harga, dan mode BR/CS diatur di *website* (panel admin web). Bot otomatis mengikuti.',
 						'',
 						'🔗 *Hubungkan grup* — pilih jadwal dari website untuk grup sesi',
+						'🗑️ *Hapus hubungan grup* — lepas grup dari jadwal kalau salah pasang',
 						'📡 *Monitor* — jadikan grup sebagai grup monitor BR/CS',
 						'📖 *Panduan owner* — cara memasang grup dan alur peserta',
 						'',
-						`Perintah teks: ${prefix}webslot (di dalam grup), ${prefix}adminmonitormenu, ${prefix}panduanowner`,
+						`Perintah teks: ${prefix}webslot, ${prefix}webunlink (di dalam grup), ${prefix}adminmonitormenu, ${prefix}panduanowner`,
 					].join('\n'));
 					await naze.sendListMsg(m.chat, {
 						title: 'PANEL ADMIN BOT',
 						subtitle: 'Mengikuti website',
-						text: 'Tombol ini hanya dapat digunakan owner. Tombol *Hubungkan grup* harus ditekan di dalam grup sesi.',
+						text: 'Tombol ini hanya dapat digunakan owner. Tombol *Hubungkan grup* dan *Hapus hubungan grup* harus ditekan di dalam grup sesi.',
 						footer: 'WarungFT · Admin',
 						buttons: [
 							{ name: 'quick_reply', buttonParamsJson: { display_text: '🔗 Hubungkan grup (di grup)', id: `${prefix}webslot` } },
+							{ name: 'quick_reply', buttonParamsJson: { display_text: '🗑️ Hapus hubungan grup (di grup)', id: `${prefix}webunlink` } },
 							{ name: 'quick_reply', buttonParamsJson: { display_text: '📡 Monitor', id: `${prefix}adminmonitormenu` } },
 							{ name: 'quick_reply', buttonParamsJson: { display_text: '📖 Panduan owner', id: `${prefix}panduanowner` } },
 						]
@@ -1817,7 +1762,6 @@ if (_wasAdded) {
 						'',
 						`• *Monitor BR* — ${prefix}webmonitor BR`,
 						`• *Monitor CS* — ${prefix}webmonitor CS`,
-						`• *Monitor umum* — ${prefix}monitor`,
 					].join('\n'));
 					await naze.sendListMsg(m.chat, {
 						title: 'PENGATURAN GRUP MONITOR',
@@ -1826,7 +1770,6 @@ if (_wasAdded) {
 						buttons: [
 							{ name: 'quick_reply', buttonParamsJson: { display_text: 'Jadikan monitor BR', id: `${prefix}webmonitor BR` } },
 							{ name: 'quick_reply', buttonParamsJson: { display_text: 'Jadikan monitor CS', id: `${prefix}webmonitor CS` } },
-							{ name: 'quick_reply', buttonParamsJson: { display_text: 'Jadikan monitor umum', id: `${prefix}monitor` } },
 							{ name: 'quick_reply', buttonParamsJson: { display_text: '⬅️ Kembali ke Panel Admin', id: `${prefix}adminmenu` } },
 						]
 					}, { quoted: m });
@@ -1917,191 +1860,11 @@ if (_wasAdded) {
         return sendAdminBack(naze, m, prefix, [{ name: 'quick_reply', buttonParamsJson: { display_text: 'Menu pembayaran', id: `${prefix}adminpaymentmenu` } }]);
       }
 
-			// Daftar Blacklist Turnamen
-			case 'listbl': {
-				if (!isCreator) return m.reply(global.mess.owner);
-				if (!set.tournamentBlacklist || Object.keys(set.tournamentBlacklist).length === 0) {
-					return m.reply('✅ Blacklist turnamen masih kosong.');
-				}
-				let blTeks = '╔══════════════════════╗\n║  🚫 *BLACKLIST TURNAMEN*  ║\n╚══════════════════════╝\n\n';
-				Object.entries(set.tournamentBlacklist).forEach(([jid, data], i) => {
-					blTeks += `*${i + 1}.* @${jid.split('@')[0]} (${data.name || '-'})\n`;
-					blTeks += `   Alasan: ${data.alasan || '-'}\n`;
-					blTeks += `   Tanggal: ${data.tanggal || '-'}\n\n`;
-				});
-				blTeks += `_Total: ${Object.keys(set.tournamentBlacklist).length} nomor_\n_Gunakan *.unbl [nomor]* untuk hapus dari blacklist_`;
-				const blMentions = Object.keys(set.tournamentBlacklist);
-				await m.reply(blTeks, { mentions: blMentions });
-				break;
-			}
-			// Hapus dari Blacklist Turnamen
-			case 'unbl': {
-				if (!isCreator) return m.reply(global.mess.owner);
-				const _unblNum = (args[0] || '').replace(/[^0-9]/g, '');
-				if (!_unblNum) return m.reply('Format: *.unbl [nomor]*\nContoh: *.unbl 628123456789*');
-				const _unblJid = _unblNum + '@s.whatsapp.net';
-				if (!set.tournamentBlacklist) set.tournamentBlacklist = {};
-				if (!set.tournamentBlacklist[_unblJid]) return m.reply(`❌ Nomor *${_unblNum}* tidak ada di blacklist.`);
-				const _unblName = set.tournamentBlacklist[_unblJid].name;
-				delete set.tournamentBlacklist[_unblJid];
-				await m.reply(`✅ @${_unblNum} (${_unblName || '-'}) berhasil dihapus dari blacklist.\nMereka bisa mendaftar kembali.`, { mentions: [_unblJid] });
-				break;
-			}
-			// Hapus grup turnamen
-			case 'delgrub': {
-				const _webManaged = 'ℹ️ Fitur ini sekarang diatur lewat *website*.\nJadwal, kuota, harga, dan mode BR/CS dibuat di panel admin web (https://warungft.my.id), bot otomatis mengikuti.\n\nUntuk menghubungkan grup ke sebuah jadwal, ketik *' + prefix + 'webslot* di dalam grupnya.';
-				return m.reply(_webManaged);
-				if (!isCreator) return m.reply(global.mess.owner);
-				if (!set.tournamentGroups || set.tournamentGroups.length === 0) return m.reply('Belum ada grup yang terdaftar.');
-				if (!args[0]) {
-					const listDel = set.tournamentGroups.map((g, i) => `${i + 1}. ${g.name} (Slot ${g.slot}) — ${g.count}/4`).join('\n');
-					return m.reply(`Format: *.delgrub [nomor]*\n\nDaftar grup:\n${listDel}`);
-				}
-				const delIdx = parseInt(args[0]) - 1;
-				if (isNaN(delIdx) || delIdx < 0 || delIdx >= set.tournamentGroups.length) return m.reply(`Nomor tidak valid! Pilih 1 - ${set.tournamentGroups.length}`);
-				const deleted = set.tournamentGroups.splice(delIdx, 1)[0];
-				await m.reply(`🗑️ Grup *${deleted.name}* (Slot ${deleted.slot}) berhasil dihapus dari daftar.`);
-			}
-			break
 
-			// Cek antrian pendingApply
-			case 'pending': {
-				if (!isCreator) return m.reply(global.mess.owner);
-				const activeNow = db.game.activeProof;
-				const queueNow = proofQueue;
-				if (!activeNow && queueNow.length === 0) {
-					return m.reply('📭 Tidak ada bukti transfer yang sedang diproses atau dalam antrian.');
-				}
-				let pTeks = `*📋 Status Antrian Bukti Transfer*\n\n`;
-				if (activeNow) {
-					pTeks += `*🟢 Sedang Diproses:*\n◦ @${activeNow.senderJid.split('@')[0]} | Slot *${activeNow.pilihan}* | A.n: *${activeNow.name}*\n\n`;
-				}
-				if (queueNow.length > 0) {
-					pTeks += `*⏳ Menunggu (${queueNow.length}):*\n`;
-					queueNow.forEach((q, i) => {
-						pTeks += `${i + 1}. @${q.senderJid.split('@')[0]} | Slot *${q.pilihan}* | A.n: *${q.name}*\n`;
-					});
-				}
-				pTeks += '\n_Bukti berikutnya otomatis muncul setelah yang aktif selesai (acc+masukkan grup / tolak)._';
-				const allPendingMentions = [];
-				if (activeNow) allPendingMentions.push(activeNow.senderJid);
-				queueNow.forEach(q => allPendingMentions.push(q.senderJid));
-				await m.reply(pTeks, { mentions: allPendingMentions });
-			}
-			break
 
-// Reset Grup Turnamen
-case 'resettur': {
-				const _webManaged = 'ℹ️ Fitur ini sekarang diatur lewat *website*.\nJadwal, kuota, harga, dan mode BR/CS dibuat di panel admin web (https://warungft.my.id), bot otomatis mengikuti.\n\nUntuk menghubungkan grup ke sebuah jadwal, ketik *' + prefix + 'webslot* di dalam grupnya.';
-				return m.reply(_webManaged);
-if (!isCreator) return m.reply(global.mess.owner);
-if (!m.isGroup) return m.reply('Perintah ini hanya bisa digunakan di dalam grup!');
-if (!m.isBotAdmin) return m.reply('❌ Bot harus menjadi *admin* di grup ini untuk bisa kick peserta!');
-if (!set.tournamentGroups || set.tournamentGroups.length === 0) return m.reply('Grup ini belum terdaftar dalam daftar turnamen.\nTambahkan dulu dengan: *.addgrub [nama] [slot]*');
-const grupTerIdx = set.tournamentGroups.findIndex(g => g.jid === m.chat);
-if (grupTerIdx === -1) return m.reply('Grup ini tidak terdaftar dalam daftar turnamen.\nTambahkan dulu dengan: *.addgrub [nama] [slot]* (jalankan di dalam grup ini)');
-const grupTer = set.tournamentGroups[grupTerIdx];
-await m.reply('⏳ Sedang memproses reset grup, mohon tunggu...');
-try {
-const groupMeta = await naze.groupMetadata(m.chat);
-const botJid = naze.decodeJid(naze.user.id);
-const toKick = groupMeta.participants.filter(p => {
-const jid = naze.decodeJid(p.id);
-return !p.admin && jid !== botJid;
-}).map(p => naze.decodeJid(p.id));
-let kickedCount = 0;
-for (const jid of toKick) {
-try {
-await naze.groupParticipantsUpdate(m.chat, [jid], 'remove');
-kickedCount++;
-await sleep(700);
-} catch (e) {}
-}
-// Reset SEMUA field slot di db supaya benar-benar 0/4
-set.tournamentGroups[grupTerIdx].count = 0;
-set.tournamentGroups[grupTerIdx].participants = [];
-set.tournamentGroups[grupTerIdx].joined = [];
-set.tournamentGroups[grupTerIdx].pendingJoin = [];
 
-// Hapus semua pendingJoinTimers yang terkait grup ini
-for (const _tk of Object.keys(global.pendingJoinTimers || {})) {
-  if (_tk.startsWith(m.chat + ':')) {
-    clearTimeout(global.pendingJoinTimers[_tk]);
-    delete global.pendingJoinTimers[_tk];
-  }
-}
 
-// Hapus semua pendingSaveBot yang terkait grup ini
-for (const [_sJid, _sData] of Object.entries(db.game.pendingSaveBot || {})) {
-  if (_sData?.grupJid === m.chat) delete db.game.pendingSaveBot[_sJid];
-}
 
-await m.reply(`✅ Grup *${grupTer.name}* berhasil direset sepenuhnya!\n${kickedCount} peserta dikick.\nSlot: *0/4* — joined, pending, & timer semua dibersihkan.`);
-} catch (e) {
-await m.reply('❌ Gagal mereset grup: ' + e.message);
-}
-}
-break
-
-// Help Turnamen (owner, monitor group only)
-case 'helptur': {
-if (!isCreator) return m.reply(global.mess.owner);
-if (!m.isGroup) return m.reply('Perintah ini hanya bisa digunakan di dalam grup!');
-if (m.chat !== set.monitorGroup && m.chat !== db.game?.webMonitorBR && m.chat !== db.game?.webMonitorCS) return m.reply('Perintah ini hanya bisa digunakan di grup monitor turnamen.');
-const helpText = `╔════════════════════╗\n║   *🏆 HELP TURNAMEN*   ║\n╚════════════════════╝\n\n*📌 Manajemen Grup:*\n✦ *.addgrub [nama] [slot]* — Daftarkan grup turnamen (jalankan di dalam grup)\n❖ *.close daftar* / *.open daftar* (atau *.tutup* / *.buka*) — Tutup/buka pendaftaran turnamen
-❖ *.close [11/33/44]* / *.open [11/33/44]* — Tutup/buka slot tertentu
-❖ *.listgrub* — Lihat semua grup terdaftar beserta status slot\n✦ *.delgrub [nomor]* — Hapus grup dari daftar\n✦ *.listbl* — Lihat daftar nomor blacklist turnamen\n✦ *.unbl [nomor]* — Hapus nomor dari blacklist\n✦ *.resettur* — Kick peserta biasa & reset slot ke 0/4 (jalankan di grup)\n\n*📌 Manajemen Pendaftaran:*\n✦ *.monitor* — Jadikan grup ini sebagai monitor group\n✦ *.pending* — Lihat status antrian bukti transfer (aktif & menunggu)
-✦ _Pilih grup: reply ke pesan daftar grup yang dikirim bot dengan nomor_\n✦ *.setapikey [key]* — Ganti API key bot\n\n*📌 Utilitas:*\n✦ *.helptur* — Tampilkan menu ini (hanya di grup monitor)\n✦ *.testur* — Simulasi grup penuh & kirim 3 pesan tes (jalankan di dalam grup turnamen)\n\n📋 Semua command *khusus owner* & sebagian hanya di grup yang relevan.`;
-await m.reply(helpText);
-}
-break
-
-// Tes Auto Pesan Turnamen (owner, monitor group only)
-case 'testur': {
-if (!isCreator) return m.reply(global.mess.owner);
-if (!m.isGroup) return m.reply('Perintah ini hanya bisa digunakan di dalam grup turnamen!');
-if (!set.tournamentGroups || set.tournamentGroups.length === 0) return m.reply('Belum ada grup turnamen yang terdaftar.\nTambahkan dulu dengan: *.addgrub [nama] [slot]*');
-const tesGrupIdx = set.tournamentGroups.findIndex(g => g.jid === m.chat);
-if (tesGrupIdx === -1) return m.reply('Grup ini tidak terdaftar sebagai grup turnamen.\nDaftarkan dulu dengan: *.addgrub [nama] [slot]* (jalankan di dalam grup ini)');
-const tesGrup = set.tournamentGroups[tesGrupIdx];
-const botJid = naze.decodeJid(naze.user.id);
-const ownerJidsTes = global.owner.map(o => o + '@s.whatsapp.net');
-let pesertaTes = [...(tesGrup.participants || [])];
-while (pesertaTes.length < 4) pesertaTes.push(ownerJidsTes[pesertaTes.length % ownerJidsTes.length] || botJid);
-for (let i = pesertaTes.length - 1; i > 0; i--) {
-const j = Math.floor(Math.random() * (i + 1));
-[pesertaTes[i], pesertaTes[j]] = [pesertaTes[j], pesertaTes[i]];
-}
-// Set data ke FULL supaya .listgrub menampilkan 4/4 (FULL)
-set.tournamentGroups[tesGrupIdx].count = 4;
-set.tournamentGroups[tesGrupIdx].participants = pesertaTes.slice(0, 4);
-const toJidT = jid => jid.endsWith('@s.whatsapp.net') ? jid : jid + '@s.whatsapp.net';
-const tp1 = toJidT(pesertaTes[0]), tp2 = toJidT(pesertaTes[1]), tp3 = toJidT(pesertaTes[2]), tp4 = toJidT(pesertaTes[3]);
-const rulesMsgT = `*RULES*‼️\n•HTTPS (HAYATO, CAROLIN, KELLY, ALOK)\n•NO SS00 (LVL DIBAWAH 20SS)\n•BOLE N ANIMASI 22/33/44\n•SG2 ONLY\n•NO ATAP (LANTAI 2)\n•NO CHAR CEWE\n•NO BUNDLE BALAP/BENCONG\n•NO SEPATU LONCAT ATAU TERBANG\n•NO DMG TINJU/USP\n•ALL SKIN\n•00 NO VEST GLOWAL\n•11 NO ZONA\n•33/44 BOLEH ZONA\n•BATAS OPR 10MNT!!!\n•NGARET MASUK 15MNT!!!\n *LANGGAR? DISS*`;
-const matchupMsgT = `@${tp1.split('@')[0]} vs @${tp2.split('@')[0]}\n@${tp3.split('@')[0]} vs @${tp4.split('@')[0]}`;
-const ownerMentionsT = ownerJidsTes;
-const ownerMsgT = `Jika ada Kendala Tag owner\n${ownerMentionsT.map(o => '@' + o.split('@')[0]).join(' ')}`;
-await m.reply(`🧪 *[TES]* Simulasi grup *${tesGrup.name}* — status diset ke 4/4 (FULL)\nMengirim 3 pesan...`);
-await sleep(800);
-await naze.sendMessage(m.chat, { text: `🧪 *[TES]*\n` + rulesMsgT });
-await sleep(800);
-await naze.sendMessage(m.chat, { text: `🧪 *[TES]*\n` + matchupMsgT, mentions: [tp1, tp2, tp3, tp4] });
-await sleep(800);
-await naze.sendMessage(m.chat, { text: `🧪 *[TES]*\n` + ownerMsgT, mentions: ownerMentionsT });
-await sleep(500);
-await m.reply(`✅ Tes selesai! Cek 3 pesan di atas.\n\nGrup sekarang tercatat *4/4 (FULL)* — cek dengan *.listgrub*\nKetik *.resettur* di sini untuk reset kembali ke 0/4.`);
-}
-break
-
-			// Monitor Grup Turnamen
-			case 'monitor': {
-				if (!isCreator) return m.reply(global.mess.owner);
-				if (!m.isGroup) return m.reply('Perintah ini hanya bisa digunakan di dalam grup!');
-				set.monitorGroup = m.chat;
-				await m.reply('Grup ini telah dijadikan *Monitor Group*!\nSemua laporan pembayaran turnamen akan dikirim ke sini.');
-				await sendAdminBack(naze, m, prefix);
-			}
-			break
 
 			// Owner Menu
 			case 'shutdown': case 'off': {

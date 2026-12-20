@@ -17,6 +17,10 @@ function getFlow(phone, step) {
 	return !step || flow.step === step ? flow : null;
 }
 
+// Jadwal dianggap terbuka bila website bilang open (website lama tanpa field itu: lihat sisa slot)
+const isOpen = (s) => (typeof s.open === 'boolean' ? s.open : s.remaining > 0);
+const closedNote = (s) => s.closedReason || (s.remaining <= 0 ? 'Slot penuh' : 'Pendaftaran sedang ditutup');
+
 const quick = (text, id) => ({ name: 'quick_reply', buttonParamsJson: { display_text: text, id } });
 
 export async function startRegistration(naze, m, prefix) {
@@ -39,15 +43,17 @@ export async function showSchedules(naze, m, prefix, modeArg) {
 	if (!['BR', 'CS'].includes(mode)) return startRegistration(naze, m, prefix);
 	let data;
 	try {
-		data = await listWebsiteSchedules(phoneOf(m));
+		data = await listWebsiteSchedules(phoneOf(m), { all: true });
 	} catch (error) {
 		return m.reply(`❌ Jadwal belum bisa dimuat: ${error.message}\nCoba lagi sebentar lagi atau daftar lewat https://warungft.my.id/daftar`);
 	}
-	const open = (data.schedules || []).filter((s) => s.gameMode === mode && s.remaining > 0);
-	if (!open.length) {
+	// Sama dengan halaman Daftar Slot: yang terbuka tampil dulu, lalu yang tutup/penuh lengkap dengan alasannya
+	const all = (data.schedules || []).filter((s) => s.gameMode === mode);
+	const ordered = [...all.filter(isOpen), ...all.filter((s) => !isOpen(s))];
+	if (!ordered.length) {
 		return naze.sendListMsg(m.chat, {
 			title: `JADWAL ${mode}`,
-			text: `Belum ada jadwal ${mode} yang dibuka atau semua slot sudah penuh.\nPantau jadwal terbaru di website.`,
+			text: `Belum ada jadwal ${mode} di website.\nPantau jadwal terbaru di website.`,
 			footer: 'WarungFT · Pendaftaran',
 			buttons: [
 				quick(mode === 'BR' ? 'Lihat jadwal CS' : 'Lihat jadwal BR', `${prefix}regmode ${mode === 'BR' ? 'CS' : 'BR'}`),
@@ -55,18 +61,23 @@ export async function showSchedules(naze, m, prefix, modeArg) {
 			],
 		}, { quoted: m });
 	}
-	const shown = open.slice(0, MAX_ROWS);
+	const shown = ordered.slice(0, MAX_ROWS);
 	lastLists.set(phoneOf(m), { ids: shown.map((s) => s.id), mode, at: Date.now() });
 	const rows = shown.map((s, i) => ({
 		header: `${i + 1}`,
-		title: `${s.code} · ${s.slotDate} ${s.slotTime} WIB`.slice(0, 24),
-		description: `Sisa ${s.remaining}/${s.maxSlots} slot · ${rupiah(s.fee)}`.slice(0, 72),
+		title: `${isOpen(s) ? '🟢' : '🔒'} ${s.code} ${s.slotDate.slice(5)} ${s.slotTime}`.slice(0, 24),
+		description: (isOpen(s)
+			? `Sisa ${s.remaining}/${s.maxSlots} slot · ${rupiah(s.fee)}`
+			: `TUTUP · ${closedNote(s)}`).slice(0, 72),
 		id: `${prefix}regjadwal ${s.id}`,
 	}));
+	const openCount = ordered.filter(isOpen).length;
 	await naze.sendListMsg(m.chat, {
 		title: `JADWAL ${mode}`,
 		subtitle: 'Sesuai jadwal di website',
-		text: `Pilih jadwal ${mode} yang kamu mau:\n\n${shown.map((s, i) => `${i + 1}. *${s.code}* — ${s.slotDate} ${s.slotTime} WIB\n   Sisa ${s.remaining}/${s.maxSlots} · ${rupiah(s.fee)}`).join('\n')}${open.length > shown.length ? `\n\n_Menampilkan ${shown.length} dari ${open.length} jadwal. Sisanya ada di website._` : ''}\n\nKalau tombol tidak muncul, ketik *${prefix}regjadwal NOMOR* (contoh: ${prefix}regjadwal 1).`,
+		text: `Pilih jadwal ${mode} yang kamu mau (${openCount} terbuka):\n\n${shown.map((s, i) => isOpen(s)
+			? `${i + 1}. 🟢 *${s.code}* — ${s.slotDate} ${s.slotTime} WIB\n   Sisa ${s.remaining}/${s.maxSlots} · ${rupiah(s.fee)}`
+			: `${i + 1}. 🔒 *${s.code}* — ${s.slotDate} ${s.slotTime} WIB\n   TUTUP: ${closedNote(s)}`).join('\n')}${ordered.length > shown.length ? `\n\n_Menampilkan ${shown.length} dari ${ordered.length} jadwal. Sisanya ada di website._` : ''}\n\nKalau tombol tidak muncul, ketik *${prefix}regjadwal NOMOR* (contoh: ${prefix}regjadwal 1).`,
 		footer: 'WarungFT · Pendaftaran',
 		buttons: [
 			{ name: 'single_select', buttonParamsJson: { title: 'Pilih jadwal', sections: [{ title: `Jadwal ${mode}`, rows }] } },
@@ -86,13 +97,23 @@ export async function chooseSchedule(naze, m, prefix, arg) {
 	if (!scheduleId) return startRegistration(naze, m, prefix);
 	let schedule;
 	try {
-		const data = await listWebsiteSchedules(phone);
+		const data = await listWebsiteSchedules(phone, { all: true });
 		schedule = (data.schedules || []).find((s) => s.id === scheduleId);
 	} catch (error) {
 		return m.reply(`❌ Jadwal belum bisa dimuat: ${error.message}`);
 	}
 	if (!schedule) return m.reply('Jadwal itu sudah ditutup atau tidak ditemukan. Ketik *daftar* untuk melihat jadwal terbaru.');
-	if (schedule.remaining <= 0) return m.reply('Maaf, slot jadwal itu sudah penuh. Ketik *daftar* untuk memilih jadwal lain.');
+	if (!isOpen(schedule)) {
+		return naze.sendListMsg(m.chat, {
+			title: 'JADWAL TUTUP',
+			text: `🔒 *${schedule.code}* (${schedule.gameMode}) — ${schedule.slotDate} ${schedule.slotTime} WIB\n\nAlasan: ${closedNote(schedule)}\n\nPilih jadwal lain yang terbuka, atau pantau website.`,
+			footer: 'WarungFT · Pendaftaran',
+			buttons: [
+				quick(`⬅️ Lihat jadwal ${schedule.gameMode}`, `${prefix}regmode ${schedule.gameMode}`),
+				{ name: 'cta_url', buttonParamsJson: { display_text: 'Buka website', url: 'https://warungft.my.id/daftar', merchant_url: 'https://warungft.my.id/daftar' } },
+			],
+		}, { quoted: m });
+	}
 	flows.set(phone, { step: 'team', scheduleId: schedule.id, label: `${schedule.code} ${schedule.slotDate} ${schedule.slotTime}`, mode: schedule.gameMode, at: Date.now() });
 	await naze.sendListMsg(m.chat, {
 		title: 'DATA TIM',

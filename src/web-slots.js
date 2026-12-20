@@ -313,6 +313,18 @@ export function linkWebSession({ scheduleId, cycleId, day, gameMode, groupJid, l
   return all[key];
 }
 
+// Putuskan tautan grup ke sesi web (mis. salah pasang). Mengembalikan sesi yang dihapus, atau null bila grup tidak tertaut.
+export function unlinkWebSession(groupJid) {
+  const all = sessions();
+  const entry = Object.entries(all).find(([, session]) => session.groupJid === groupJid);
+  if (!entry) return null;
+  const [key, session] = entry;
+  const timer = timers.get(key);
+  if (timer) { clearTimeout(timer); timers.delete(key); }
+  delete all[key];
+  return { key, session };
+}
+
 export function setWebMonitor(mode, groupJid) {
   if (!['BR', 'CS'].includes(mode)) throw new Error('Mode monitor harus BR atau CS.');
   if (!global.db?.game) global.db.game = {};

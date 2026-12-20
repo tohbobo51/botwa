@@ -65,7 +65,7 @@ export async function showSchedules(naze, m, prefix, modeArg) {
 	lastLists.set(phoneOf(m), { ids: shown.map((s) => s.id), mode, at: Date.now() });
 	const rows = shown.map((s, i) => ({
 		header: `${i + 1}`,
-		title: `${isOpen(s) ? '🟢' : '🔒'} ${s.code} ${s.slotDate.slice(5)} ${s.slotTime}`.slice(0, 24),
+		title: `${isOpen(s) ? '🟢' : '🔒'} ${s.slotTime} ${String(s.code).replace(s.slotTime, '').trim()} ${s.slotDate.slice(5)}`.slice(0, 24),
 		description: (isOpen(s)
 			? `Sisa ${s.remaining}/${s.maxSlots} slot · ${rupiah(s.fee)}`
 			: `TUTUP · ${closedNote(s)}`).slice(0, 72),

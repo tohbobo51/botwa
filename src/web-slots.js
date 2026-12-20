@@ -66,7 +66,7 @@ export function resumeWebSlotTimers(client) {
   try { all = sessions(); } catch { return; }
   for (const [scheduleId, session] of Object.entries(all)) {
     if (session.openAt && !session.opened) scheduleOpen(client, scheduleId, session);
-    if (!session.fullNotified && session.registrations?.length >= session.capacity) sendSessionFull(client, scheduleId, session);
+    if (!session.fullNotified && session.capacityReached) sendSessionFull(client, scheduleId, session);
   }
 }
 
@@ -76,7 +76,7 @@ export async function startBrTimer(client, scheduleId) {
 	const operation = (async () => {
 	const session = sessions()[scheduleId];
 	if (!session || session.gameMode !== 'BR') throw new Error('Sesi BR tidak ditemukan.');
-	if (session.registrations.length < session.capacity) throw new Error('Timer hanya bisa dimulai setelah 12 tim diterima.');
+		if (!session.capacityReached) throw new Error('Timer hanya bisa dimulai setelah website menyatakan jadwal penuh.');
   if (session.openAt || session.opened) return { alreadyStarted: true, openAt: session.openAt || session.openedAt };
   const opr = process.env.BOTWA_BR_OPR_TEXT?.trim();
   const gas = process.env.BOTWA_BR_GAS_TEXT?.trim();
@@ -100,7 +100,7 @@ export async function startBrTimer(client, scheduleId) {
 }
 
 function sendSessionFull(client, scheduleId, session) {
-  if (session.fullNotified || session.registrations.length < session.capacity) return;
+  if (session.fullNotified || !session.capacityReached) return;
   session.fullNotified = true;
   const teams = shuffled(session.registrations).slice(0, session.capacity);
   session.pairing = teams.map((team, i) => ({ position: i + 1, teamName: team.teamName, representative: team.representative, whatsappNumber: team.whatsappNumber }));
@@ -158,14 +158,17 @@ async function processWebRegistration(client, payload) {
   if (!session) throw Object.assign(new Error('Grup sesi belum ditautkan oleh admin bot.'), { status: 409 });
   if (session.gameMode !== gameMode) throw Object.assign(new Error('Mode pendaftaran tidak cocok dengan grup sesi.'), { status: 409 });
   if (session.scheduleLabel === scheduleId && payload.scheduleLabel) session.scheduleLabel = String(payload.scheduleLabel).slice(0, 120);
+  if (payload.registrationStatus && payload.registrationStatus !== 'DITERIMA') throw Object.assign(new Error('Pendaftaran belum diterima website.'), { status: 409 });
+  if (payload.paymentStatus && payload.paymentStatus !== 'TERVERIFIKASI') throw Object.assign(new Error('Pembayaran belum diverifikasi website.'), { status: 409 });
+  const websiteCapacity = Number(payload.scheduleCapacity);
+  if (Number.isInteger(websiteCapacity) && websiteCapacity > 0) session.capacity = websiteCapacity;
+  session.capacityReached = Boolean(payload.scheduleFull);
   const priorEntry = session.registrations.find((r) => r.registrationId === registrationId);
   if (priorEntry && !priorEntry.addFailed) {
     sendSessionFull(client, scheduleId, session);
     return { ok: true, duplicate: true, session: session.scheduleLabel };
   }
   if (priorEntry?.addFailed) session.registrations = session.registrations.filter((r) => r.registrationId !== registrationId);
-  if (session.registrations.length >= session.capacity) throw Object.assign(new Error('Kuota grup sesi sudah penuh.'), { status: 409 });
-
   const jid = normalizeJid(payload.whatsappNumber);
   const entry = {
     registrationId,
@@ -202,9 +205,21 @@ async function processWebRegistration(client, payload) {
   } else {
     await client.sendMessage(jid, { text: `✅ *Pendaftaran ${gameMode} terkonfirmasi*\nTim: *${entry.teamName}*\nSesi: *${session.scheduleLabel || scheduleId}*\n\nAnda sudah dimasukkan ke grup WhatsApp sesi. Simpan nomor bot ini agar pemberitahuan dan bantuan sesi dapat diterima.` });
   }
+  if (Array.isArray(payload.acceptedRegistrations)) {
+    const priorById = new Map(session.registrations.map((entry) => [entry.registrationId, entry]));
+    session.registrations = payload.acceptedRegistrations
+      .filter((entry) => entry?.registrationId && entry?.teamName && entry?.representative && entry?.whatsappNumber)
+      .map((entry) => ({
+        ...(priorById.get(String(entry.registrationId)) || {}),
+        registrationId: String(entry.registrationId),
+        teamName: String(entry.teamName).slice(0, 80),
+        representative: String(entry.representative).slice(0, 80),
+        whatsappNumber: String(entry.whatsappNumber),
+      }));
+  }
   await persist();
   sendSessionFull(client, scheduleId, session);
-  return { ok: true, method: added ? 'direct' : 'invite', session: session.scheduleLabel || scheduleId, count: session.registrations.length, capacity: session.capacity };
+  return { ok: true, method: added ? 'direct' : 'invite', session: session.scheduleLabel || scheduleId, scheduleFull: session.capacityReached };
 }
 
 export async function handleWebRegistration(client, payload) {
@@ -234,6 +249,7 @@ export function linkWebSession({ scheduleId, gameMode, groupJid, label }) {
     groupJid,
     scheduleLabel: String(label || scheduleId),
     capacity: CAPACITY[mode],
+    capacityReached: false,
     registrations: [],
     fullNotified: false,
     opened: false,

@@ -148,6 +148,8 @@ print('Date & Time', new Date().toLocaleString('en-US', { timeZone: 'Asia/Jakart
 console.log(chalk.green.bold('╚' + ('═'.repeat(30))));
 server.listen(PORT, () => {
 	console.log('App listened on port', PORT);
+	const otpLen = (process.env.BOTWA_OTP_TOKEN || '').length;
+	console.log('[otp-relay]', otpLen >= 32 ? `siap (token terbaca, ${otpLen} karakter)` : otpLen > 0 ? `TOKEN TERLALU PENDEK (${otpLen} karakter, minimal 32)` : 'BELUM AKTIF: BOTWA_OTP_TOKEN kosong atau tidak terbaca (cek file .env di folder bot)');
 });
 
 /*

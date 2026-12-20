@@ -44,6 +44,7 @@ import { toBuffer } from 'qrcode';
 import { createQrisOrder, isMidtransConfigured, verifyMidtransNotification, amountMatches } from './src/midtrans.js';
 import { createIpaymuPayment, isIpaymuConfigured } from './src/ipaymu.js';
 import { linkWebSession, setWebMonitor, startBrTimer } from './src/web-slots.js';
+import { listWebsiteSchedules, registerWebsiteSlot, submitWebsiteProof } from './src/website-slots-client.js';
 import { buildMainMenu, buildParticipantGuide, buildOwnerGuide, buildPaymentInfo } from './src/guide-menus.js';
 
 // Pembayaran: hanya iPaymu. Midtrans dan mode manual dinonaktifkan.
@@ -1565,6 +1566,61 @@ if (_wasAdded) {
 					}
 					break
 
+					case 'jadwalweb': {
+						if (m.isGroup) return m.reply('Demi privasi pendaftaran, gunakan perintah ini di chat pribadi bot.');
+						try {
+							const data = await listWebsiteSchedules(m.sender.split('@')[0]);
+							if (!data.schedules?.length) return m.reply('Belum ada jadwal website yang dibuka.');
+							const lines = data.schedules.map((s, i) => `${i + 1}. *${s.code}* (${s.gameMode}) — ${s.slotDate} ${s.slotTime} WIB\n   ${s.remaining > 0 ? `Sisa ${s.remaining}/${s.maxSlots}` : 'PENUH'} · Rp${Number(s.fee).toLocaleString('id-ID')}\n   ID: \`${s.id}\``);
+							return m.reply(`📅 *Jadwal dari database website*\n\n${lines.join('\n\n')}\n\nDaftar: *.daftarweb ID_JADWAL | NAMA TIM | NICK PERWAKILAN*\nCek status: *.statusweb*`);
+						} catch (error) { return m.reply(`❌ ${error.message}`); }
+					}
+					break
+
+					case 'daftarweb': {
+						if (m.isGroup) return m.reply('Pendaftaran hanya bisa dilakukan di chat pribadi bot.');
+						const fields = args.join(' ').split('|').map((v) => v.trim());
+						if (fields.length !== 3 || fields.some((v) => !v)) return m.reply('Format: *.daftarweb ID_JADWAL | NAMA TIM | NICK PERWAKILAN*\nLihat jadwal dengan *.jadwalweb*.');
+						try {
+							const result = await registerWebsiteSlot({ phone: m.sender.split('@')[0], userName: m.pushName || 'WhatsApp', scheduleId: fields[0], teamName: fields[1], representative: fields[2] });
+							const r = result.registration;
+							const lines = [`✅ Pendaftaran tersimpan di website.`, `Tim: *${r.teamName}*`, `Jadwal: *${r.scheduleCode}* — ${r.slotDate} ${r.slotTime} WIB`, `Biaya: Rp${Number(r.fee).toLocaleString('id-ID')}`, `Kode: *${r.code}*`, `Status bayar: *${r.status}*`, `Batas pembayaran: ${result.holdMinutes} menit`, '', `Setelah transfer, kirim foto bukti dengan caption: *.buktiweb ${r.code}*`, 'Kuota dan status pembayaran dicatat di website.'];
+							if (result.merchantName) lines.splice(4, 0, `Merchant: ${result.merchantName}`);
+							if (result.qrisImage) {
+								const match = /^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/.exec(result.qrisImage);
+								if (match) {
+									await naze.sendMessage(m.chat, { image: Buffer.from(match[2], 'base64'), caption: lines.join('\n') });
+									return;
+								}
+							}
+							return m.reply(`${lines.join('\n')}\n\nQRIS: https://warungft.my.id/daftar`);
+						} catch (error) { return m.reply(`❌ ${error.message}`); }
+					}
+					break
+
+					case 'buktiweb': {
+						if (m.isGroup) return m.reply('Kirim bukti hanya di chat pribadi bot.');
+						const code = String(args[0] || '').trim().toUpperCase();
+						if (!/^[A-HJ-NP-Z2-9]{6}$/.test(code) || m.type !== 'imageMessage') return m.reply('Kirim foto bukti pembayaran sebagai gambar dengan caption *.buktiweb KODE* (kode dari pendaftaran).');
+						try {
+							const image = await naze.downloadMediaMessage(m);
+							const mime = /^image\/(png|jpeg|jpg|webp)$/i.test(m.msg?.mimetype || '') ? m.msg.mimetype : 'image/jpeg';
+							const result = await submitWebsiteProof({ phone: m.sender.split('@')[0], code, dataUrl: `data:${mime};base64,${Buffer.from(image).toString('base64')}` });
+							return m.reply(`🕐 Bukti pembayaran untuk *${result.registration.teamName}* tersimpan di website. Status: *${result.paymentStatus}*. Admin akan memeriksa pembayaran.`);
+						} catch (error) { return m.reply(`❌ ${error.message}`); }
+					}
+					break
+
+					case 'statusweb': {
+						if (m.isGroup) return m.reply('Cek status hanya di chat pribadi bot.');
+						try {
+							const data = await listWebsiteSchedules(m.sender.split('@')[0]);
+							const mine = data.registrations || [];
+							return m.reply(mine.length ? `📋 *Pendaftaran WhatsApp*\n\n${mine.map((r) => `• ${r.teamName} — ${r.scheduleCode}: *${r.status}* (kode ${r.code})`).join('\n')}\n\nStatus pembayaran mengikuti database website.` : 'Belum ada pendaftaran dari nomor ini.');
+						} catch (error) { return m.reply(`❌ ${error.message}`); }
+					}
+					break
+
 					case 'webslot': {
 					if (!isCreator) return m.reply(global.mess.owner);
 					if (!m.isGroup) return m.reply('Jalankan perintah ini di dalam grup sesi yang akan dipakai.');
@@ -1573,10 +1629,10 @@ if (_wasAdded) {
 					const gameMode = String(args[1] || '').toUpperCase();
 					if (!scheduleId || !['BR', 'CS'].includes(gameMode)) return m.reply('Format: *.webslot [ID jadwal] [BR|CS]*\nGrup akan ditutup sampai sesi penuh dan timer pembukaan berjalan.');
 					try {
-						linkWebSession({ scheduleId, gameMode, groupJid: m.chat, label: args.slice(2).join(' ') || scheduleId });
-						await naze.groupSettingUpdate(m.chat, 'announcement');
-						if (typeof global.persistBotData === 'function') await global.persistBotData();
-						return m.reply(`✅ Grup ditautkan ke jadwal web *${scheduleId}* (${gameMode}) dan ditutup untuk chat peserta. Kapasitas: ${gameMode === 'BR' ? 12 : 4} tim.`);
+							linkWebSession({ scheduleId, gameMode, groupJid: m.chat, label: args.slice(2).join(' ') || scheduleId });
+							await naze.groupSettingUpdate(m.chat, 'announcement');
+							if (typeof global.persistBotData === 'function') await global.persistBotData();
+							return m.reply(`✅ Grup ditautkan ke jadwal web *${scheduleId}* (${gameMode}) dan ditutup untuk chat peserta. Kuota mengikuti konfigurasi jadwal di website.`);
 					} catch (error) {
 						return m.reply(`❌ ${error.message}`);
 					}

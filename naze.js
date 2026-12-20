@@ -44,7 +44,7 @@ import { toBuffer } from 'qrcode';
 import { createQrisOrder, isMidtransConfigured, verifyMidtransNotification, amountMatches } from './src/midtrans.js';
 import { createIpaymuPayment, isIpaymuConfigured } from './src/ipaymu.js';
 import { linkWebSession, setWebMonitor, startBrTimer } from './src/web-slots.js';
-import { listWebsiteSchedules, registerWebsiteSlot, submitWebsiteProof } from './src/website-slots-client.js';
+import { getWebsiteSchedule, listWebsiteSchedules, registerWebsiteSlot, submitWebsiteProof } from './src/website-slots-client.js';
 import { getRandom, getBuffer, fetchJson, runtime, clockString, sleep, isUrl, formatDate, formatp, generateProfilePicture, errorCache, normalize, runUpdate, updateSettings, parseMention, fixBytes, similarity, pickRandom, encodeToLetters, tarBackup } from './lib/function.js';
 
 const require = createRequire(import.meta.url);
@@ -1630,12 +1630,16 @@ if (_wasAdded) {
 					if (!m.isBotAdmin) return m.reply('Jadikan bot admin grup terlebih dahulu agar dapat menutup dan membuka grup sesi.');
 					const scheduleId = String(args[0] || '').trim();
 					const gameMode = String(args[1] || '').toUpperCase();
-					if (!scheduleId || !['BR', 'CS'].includes(gameMode)) return m.reply('Format: *.webslot [ID jadwal] [BR|CS]*\nGrup akan ditutup sampai sesi penuh dan timer pembukaan berjalan.');
-					try {
-							linkWebSession({ scheduleId, gameMode, groupJid: m.chat, label: args.slice(2).join(' ') || scheduleId });
+						if (!scheduleId || !['BR', 'CS'].includes(gameMode)) return m.reply('Format: *.webslot [ID jadwal] [BR|CS]*\nGrup akan ditutup sampai sesi penuh dan timer pembukaan berjalan.');
+						try {
+							const websiteSchedule = await getWebsiteSchedule(scheduleId);
+							if (!websiteSchedule) return m.reply(`❌ ID jadwal *${scheduleId}* tidak ditemukan di website. Salin ulang ID dari panel admin.`);
+							if (websiteSchedule.gameMode !== gameMode) return m.reply(`❌ Mode tidak cocok: jadwal website *${websiteSchedule.gameMode}*, perintah memakai *${gameMode}*. Tidak ada perubahan tautan.`);
+							const officialLabel = `${websiteSchedule.code} · ${websiteSchedule.slotDate} ${websiteSchedule.slotTime} WIB`;
+							linkWebSession({ scheduleId, gameMode, groupJid: m.chat, label: officialLabel, capacity: websiteSchedule.maxSlots });
 							await naze.groupSettingUpdate(m.chat, 'announcement');
 							if (typeof global.persistBotData === 'function') await global.persistBotData();
-							return m.reply(`✅ Grup ditautkan ke jadwal web *${scheduleId}* (${gameMode}) dan ditutup untuk chat peserta. Kuota mengikuti konfigurasi jadwal di website.`);
+							return m.reply(`✅ Grup ditautkan dan ditutup untuk peserta.\nJadwal website: *${officialLabel}*\nMode: *${websiteSchedule.gameMode}* · Kapasitas: *${websiteSchedule.maxSlots}* tim\nID: \`${scheduleId}\``);
 					} catch (error) {
 						return m.reply(`❌ ${error.message}`);
 					}

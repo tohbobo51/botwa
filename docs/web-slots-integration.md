@@ -27,14 +27,14 @@ Di Pterodactyl untuk bot, atur:
 1. Pastikan bot sudah menjadi admin di grup sesi BR/CS dan grup monitor masing-masing.
 2. Dari dalam grup monitor BR, owner bot menjalankan `.webmonitor BR`; di grup monitor CS jalankan `.webmonitor CS`.
 3. Di panel admin web, salin **ID jadwal bot** dari kartu jadwal.
-4. Dari dalam grup sesi, owner menjalankan `.webslot [ID jadwal] [BR|CS] [label opsional]`. Contoh format: `.webslot ID_JADWAL BR Jumat-20.00`. Bot menutup grup dan menyimpan pemetaan jadwal.
+4. Gunakan satu grup WhatsApp khusus untuk setiap jadwal. Dari dalam grup tersebut, owner menjalankan `.webslot [ID jadwal] [BR|CS]`, misalnya `.webslot ID_JADWAL BR`. Sebelum menautkan, bot mengecek ID dan mode secara langsung ke website, menolak ID yang tidak ditemukan atau mode yang berbeda, serta menolak grup/ID yang sudah tertaut ke sesi lain. Balasan bot menampilkan kode jadwal, tanggal, jam, mode, dan kapasitas resmi sebagai konfirmasi.
 5. Pastikan `BOTWA_WEBHOOK_TOKEN` sama pada Vercel dan Pterodactyl, `WEBSITE_URL` mengarah ke website, serta `BOTWA_WEBHOOK_URL` mengarah ke bot. Deploy website dan restart bot.
 6. Untuk BR, isi teks OPR/GAS sesuai jadwal sesi. Jika baru ditambahkan setelah sesi penuh, jalankan `.brtimer` di grup sesi; panggilan berikutnya tidak akan mengatur ulang timer.
 
 ## Alur otomatis
 
 - Setelah pembayaran diterima dan pendaftaran berstatus diterima, website mengirim ID pendaftaran, mode, nama tim, nick perwakilan, dan nomor WhatsApp ke bot melalui endpoint ber-token.
-- Peserta WA dapat menjalankan `.jadwalweb` untuk membaca jadwal dan sisa slot dari website, lalu `.daftarweb ID_JADWAL | NAMA TIM | NICK PERWAKILAN` di chat pribadi. Reservasi langsung dibuat di database website dengan operasi atomik yang sama seperti web; nomor WhatsApp menjadi pemilik pendaftaran.
+- Peserta WA dapat menjalankan `.jadwalweb` untuk membaca jadwal dan sisa slot dari website, lalu `.daftarweb ID_JADWAL | NAMA TIM | NICK PERWAKILAN` di chat pribadi. Reservasi langsung dibuat di database website dengan operasi atomik yang sama seperti web; nomor WhatsApp menjadi pemilik pendaftaran. Pemilik boleh mendaftar pada banyak jadwal berbeda; website tetap mencegah lebih dari satu pendaftaran aktif dari nomor yang sama pada jadwal yang sama. Pengaturan admin `Batas slot aktif lintas jadwal = 0` berarti tanpa batas lintas jadwal; pembatasan anti-spam lima percobaan per 10 menit tetap berlaku.
 - Bot menampilkan kode pendaftaran, biaya, QRIS website (bila dikonfigurasi), dan masa tahan. Peserta mengirim bukti sebagai foto dengan caption `.buktiweb KODE`; bukti/status berubah pada pendaftaran website yang sama dan diperiksa melalui panel admin website. `.statusweb` menampilkan status tersimpan tersebut.
 - Status `DITERIMA` menjadi tanda pembayaran terverifikasi bagi kedua kanal. Pembayaran eksternal tetap ditautkan ke `registrationId` pada data pembayaran website; notifikasi ke bot hanya dikirim sesudah website menyelesaikan keputusan penerimaan.
 - Bot menambahkan nomor perwakilan ke grup. Jika WhatsApp menolak direct-add, bot mengirim tautan undangan ke nomor tersebut; bila keduanya gagal, grup monitor diberi peringatan untuk penanganan manual.

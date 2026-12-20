@@ -44,7 +44,7 @@ import { toBuffer } from 'qrcode';
 import { createQrisOrder, isMidtransConfigured, verifyMidtransNotification, amountMatches } from './src/midtrans.js';
 import { createIpaymuPayment, isIpaymuConfigured } from './src/ipaymu.js';
 import { linkWebSession, setWebMonitor, startBrTimer } from './src/web-slots.js';
-import { listWebsiteSchedules, registerWebsiteSlot, submitWebsiteProof } from './src/website-slots-client.js';
+import { getWebsiteSchedule, listWebsiteSchedules, registerWebsiteSlot, submitWebsiteProof } from './src/website-slots-client.js';
 import { startRegistration, showSchedules, chooseSchedule, cancelRegistration, handleRegistrationText, handleProofImage } from './src/wa-register.js';
 import { buildMainMenu, buildParticipantGuide, buildOwnerGuide, buildPaymentInfo } from './src/guide-menus.js';
 
@@ -1631,8 +1631,8 @@ if (_wasAdded) {
 					if (!isCreator) return m.reply(global.mess.owner);
 					if (!m.isGroup) return m.reply('Jalankan perintah ini di dalam grup sesi yang akan dipakai.');
 					if (!m.isBotAdmin) return m.reply('Jadikan bot admin grup terlebih dahulu agar dapat menutup dan membuka grup sesi.');
-					let websiteSchedules;
-					try { websiteSchedules = (await listWebsiteSchedules()).schedules || []; } catch (error) { return m.reply(`❌ Jadwal website belum bisa dimuat: ${error.message}`); }
+					let websiteSchedules = [];
+					if (!String(args[0] || '').trim()) try { websiteSchedules = (await listWebsiteSchedules()).schedules || []; } catch (error) { return m.reply(`❌ Jadwal website belum bisa dimuat: ${error.message}`); }
 					const scheduleId = String(args[0] || '').trim();
 					if (!scheduleId) {
 						// Tanpa argumen: tampilkan jadwal dari website sebagai tombol pilihan.
@@ -1645,9 +1645,11 @@ if (_wasAdded) {
 							buttons: [{ name: 'single_select', buttonParamsJson: { title: 'Pilih jadwal', sections: [{ title: 'Jadwal website', rows: _rows }] } }],
 						}, { quoted: m });
 					}
-					const schedule = websiteSchedules.find((s) => s.id === scheduleId);
-					if (!schedule) return m.reply('Jadwal tidak ditemukan atau sudah ditutup di website. Ketik *' + prefix + 'webslot* tanpa tambahan untuk melihat daftar jadwal.');
 					try {
+							const schedule = await getWebsiteSchedule(scheduleId);
+							if (!schedule) return m.reply(`❌ ID jadwal *${scheduleId}* tidak ditemukan di website. Ketik *${prefix}webslot* tanpa tambahan untuk memilih dari daftar.`);
+							const _wantMode = String(args[1] || '').toUpperCase();
+							if (_wantMode && schedule.gameMode !== _wantMode) return m.reply(`❌ Mode tidak cocok: jadwal website *${schedule.gameMode}*, perintah memakai *${_wantMode}*. Tidak ada perubahan tautan.`);
 							linkWebSession({ scheduleId, gameMode: schedule.gameMode, capacity: schedule.maxSlots, groupJid: m.chat, label: `${schedule.code} ${schedule.slotDate} ${schedule.slotTime}` });
 							await naze.groupSettingUpdate(m.chat, 'announcement');
 							if (typeof global.persistBotData === 'function') await global.persistBotData();

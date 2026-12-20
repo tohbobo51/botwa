@@ -242,13 +242,18 @@ export function linkWebSession({ scheduleId, gameMode, groupJid, label, capacity
   const mode = String(gameMode || '').toUpperCase();
   if (!scheduleId || !CAPACITY[mode]) throw new Error('Format: .webslot [scheduleId] [BR|CS]');
   const existing = all[scheduleId];
+  if (existing && existing.groupJid !== groupJid) throw new Error('ID jadwal ini sudah tertaut ke grup WhatsApp lain. Periksa sesi yang sudah ada sebelum mengubah pemetaan.');
+  if (Object.entries(all).some(([id, session]) => id !== scheduleId && session.groupJid === groupJid)) {
+    throw new Error('Grup ini sudah tertaut ke ID jadwal lain. Gunakan grup khusus untuk setiap jadwal agar peserta tidak tercampur.');
+  }
   if (existing?.registrations?.length) throw new Error('Sesi ini sudah memiliki pendaftar dan tidak bisa ditautkan ulang.');
+  const websiteCapacity = Number(capacity);
   all[scheduleId] = {
     scheduleId,
     gameMode: mode,
     groupJid,
     scheduleLabel: String(label || scheduleId),
-    capacity: Number.isInteger(Number(capacity)) && Number(capacity) > 0 ? Number(capacity) : CAPACITY[mode],
+    capacity: Number.isInteger(websiteCapacity) && websiteCapacity > 0 ? websiteCapacity : CAPACITY[mode],
     capacityReached: false,
     registrations: [],
     fullNotified: false,

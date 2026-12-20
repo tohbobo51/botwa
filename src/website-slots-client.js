@@ -19,6 +19,11 @@ export function listWebsiteSchedules(phone) {
   return request(`/api/bot/whatsapp/slots${suffix}`)
 }
 
+export async function getWebsiteSchedule(scheduleId) {
+  const result = await request(`/api/bot/whatsapp/slots?scheduleId=${encodeURIComponent(scheduleId)}`)
+  return result.schedule
+}
+
 export function registerWebsiteSlot({ phone, userName, scheduleId, teamName, representative }) {
   return request('/api/bot/whatsapp/slots', { action: 'register', phone, userName, scheduleId, teamName, representative })
 }

@@ -45,6 +45,28 @@ import { createQrisOrder, isMidtransConfigured, verifyMidtransNotification, amou
 import { createIpaymuPayment, isIpaymuConfigured } from './src/ipaymu.js';
 import { linkWebSession, setWebMonitor, startBrTimer } from './src/web-slots.js';
 import { getWebsiteSchedule, listWebsiteSchedules, registerWebsiteSlot, submitWebsiteProof } from './src/website-slots-client.js';
+import { buildMainMenu, buildParticipantGuide, buildOwnerGuide, buildPaymentInfo } from './src/guide-menus.js';
+
+// Pembayaran: hanya iPaymu. Midtrans dan mode manual dinonaktifkan.
+// Mode manual hanya bisa dihidupkan lagi lewat env PAYMENT_ALLOW_MANUAL=true (cadangan darurat).
+const manualPaymentAllowed = () => String(process.env.PAYMENT_ALLOW_MANUAL || '').trim().toLowerCase() === 'true';
+
+// Kirim tombol navigasi setelah aksi admin, supaya tidak perlu mengetik .adminmenu lagi.
+async function sendAdminBack(client, m, prefix, extra = []) {
+	try {
+		await client.sendListMsg(m.chat, {
+			title: 'PANEL ADMIN',
+			text: 'Pilih langkah berikutnya, atau ketik *' + prefix + 'adminmenu* untuk kembali ke menu utama.',
+			footer: 'WarungFT · Admin',
+			buttons: [
+				...extra,
+				{ name: 'quick_reply', buttonParamsJson: { display_text: '⬅️ Kembali ke Panel Admin', id: prefix + 'adminmenu' } },
+			]
+		}, { quoted: m });
+	} catch (e) {
+		await m.reply('Ketik *' + prefix + 'adminmenu* untuk kembali ke Panel Admin.');
+	}
+}
 import { getRandom, getBuffer, fetchJson, runtime, clockString, sleep, isUrl, formatDate, formatp, generateProfilePicture, errorCache, normalize, runUpdate, updateSettings, parseMention, fixBytes, similarity, pickRandom, encodeToLetters, tarBackup } from './lib/function.js';
 
 const require = createRequire(import.meta.url);
@@ -111,12 +133,9 @@ const naze = async (naze, m, msg, store) => {
 	if (!set.tournamentGroups) set.tournamentGroups = [];
 		if (set.tournamentOpen === undefined) set.tournamentOpen = true;
 		if (!set.slotOpen) set.slotOpen = { '11': true, '33': true, '44': true };
-		// Payment mode remains manual/auto; gateway can be selected without disabling the other provider.
-		if (!set.paymentMode) set.paymentMode = 'manual';
-		if (!['midtrans', 'ipaymu'].includes(String(set.paymentGateway || '').toLowerCase())) {
-			const envGateway = String(process.env.PAYMENT_GATEWAY || 'midtrans').trim().toLowerCase();
-			set.paymentGateway = ['midtrans', 'ipaymu'].includes(envGateway) ? envGateway : 'midtrans';
-		}
+		// Hanya iPaymu (otomatis). Pengaturan lama manual/Midtrans yang tersimpan di database dipaksa ke iPaymu.
+		set.paymentGateway = 'ipaymu';
+		if (!manualPaymentAllowed() || !['manual', 'auto'].includes(set.paymentMode)) set.paymentMode = 'auto';
 	if (!set.slotPrice) set.slotPrice = { '11': 10000, '33': 10000, '44': 10000 };
 	if (!db.game.autoPayOrders) db.game.autoPayOrders = {};
 
@@ -1344,49 +1363,27 @@ if (_wasAdded) {
               if (typeof global.persistBotData === 'function') await global.persistBotData();
               return;
             } catch (_eIpaymu) {
+              console.error('[iPaymu] gagal membuat checkout:', _eIpaymu?.message || _eIpaymu);
+              if (!manualPaymentAllowed()) {
+                delete tournament[m.sender];
+                if (global.tournamentTimers[m.sender]) { clearTimeout(global.tournamentTimers[m.sender]); delete global.tournamentTimers[m.sender]; }
+                global._ipaymuWarnAt = global._ipaymuWarnAt || 0;
+                if (Date.now() - global._ipaymuWarnAt > 30 * 60 * 1000) {
+                  global._ipaymuWarnAt = Date.now();
+                  for (const _o of global.owner) await naze.sendMessage(_o + '@s.whatsapp.net', { text: '⚠️ Checkout iPaymu gagal dibuat untuk peserta @' + m.sender.split('@')[0] + '.\nError: ' + (_eIpaymu?.message || 'Unknown error') + '\nCek konfigurasi dengan *.setipaymu*.', mentions: [m.sender] }).catch(() => {});
+                }
+                return m.reply('❌ Link pembayaran belum bisa dibuat. Silakan ketik *daftar* lagi beberapa menit lagi atau hubungi admin.');
+              }
               await m.reply('❌ Gagal membuat checkout iPaymu otomatis.\nError: ' + (_eIpaymu?.message || 'Unknown error') + '\nBot beralih ke mode manual sementara.');
             }
           }
 
-          // ── Mode Otomatis: buat QRIS Midtrans ───────────────────────────────
-          if (set.paymentMode === 'auto' && set.paymentGateway === 'midtrans' && isMidtransConfigured()) {
-            try {
-              const _orderId = 'TUR-' + pilihan + '-' + m.sender.split('@')[0] + '-' + Date.now();
-              const _amount = set.slotPrice?.[pilihan] || 10000;
-              const _qrisData = await createQrisOrder({ orderId: _orderId, amount: _amount, name: m.pushName, phone: m.sender.split('@')[0] });
-              const _qrisBuf = _qrisData.qrBuffer;
-              tournament[m.sender].orderId = _orderId;
-              tournament[m.sender].state = 'waiting_auto_pay';
-              db.game.autoPayOrders[_orderId] = {
-                gateway: 'midtrans',
-                senderJid: m.sender,
-                pilihan,
-                amount: _amount,
-                name: m.pushName || m.sender.split('@')[0],
-                midtransTransactionId: _qrisData.transactionId,
-                gameMode: String(set.paymentGameMode || 'BR').toUpperCase() === 'CS' ? 'CS' : 'BR',
-                createdAt: Date.now(),
-                expireAt: Date.now() + 15 * 60 * 1000,
-                status: 'pending'
-              };
-              const _hargaFmt = new Intl.NumberFormat('id-ID').format(_amount);
-              await naze.sendMessage(m.chat, {
-                image: _qrisBuf,
-                caption: '🏆 *PEMBAYARAN OTOMATIS MIDTRANS QRIS*\n\nScan QRIS di atas untuk membayar *Slot ' + pilihan + '* .\n\n💰 Nominal: *Rp ' + _hargaFmt + '*\n🔖 Order ID: ' + _orderId + '\n\n⏰ *Batas waktu: 15 menit*\nSetelah bayar, kamu akan *otomatis* dimasukkan ke grup — tidak perlu kirim bukti!'
-              });
-              if (global.tournamentTimers[m.sender]) clearTimeout(global.tournamentTimers[m.sender]);
-              global.tournamentTimers[m.sender] = setTimeout(async () => {
-                const _ord = db.game.autoPayOrders?.[_orderId];
-                if (_ord && _ord.status === 'pending') {
-                  _ord.status = 'expired';
-                  if (tournament[m.sender]) delete tournament[m.sender];
-                  await naze.sendMessage(m.sender, { text: '⏰ Waktu pembayaran habis!\nOrder ID: ' + _orderId + '\nSilahkan ketik *daftar* lagi untuk membuat order baru.' }).catch(() => {});
-                }
-              }, 15 * 60 * 1000);
-              return;
-            } catch (_eQris) {
-              await m.reply('❌ Gagal membuat QRIS Midtrans otomatis.\nError: ' + (_eQris?.message || 'Unknown error') + '\nBot beralih ke mode manual sementara.');
-            }
+          // ── Midtrans dinonaktifkan. Mode manual hanya jika PAYMENT_ALLOW_MANUAL=true ──
+          if (!manualPaymentAllowed()) {
+            delete tournament[m.sender];
+            if (global.tournamentTimers[m.sender]) { clearTimeout(global.tournamentTimers[m.sender]); delete global.tournamentTimers[m.sender]; }
+            console.error('[iPaymu] pendaftaran ditolak: credential iPaymu / BOT_PUBLIC_URL belum lengkap.');
+            return m.reply('⚠️ Pembayaran otomatis sedang tidak tersedia. Silakan coba lagi nanti atau hubungi admin.');
           }
 
 					// ── Mode Manual: kirim QRIS statis + minta bukti TF ──────────────
@@ -1653,7 +1650,8 @@ if (_wasAdded) {
 					if (!['BR', 'CS'].includes(gameMode)) return m.reply('Format: *.webmonitor BR* atau *.webmonitor CS* (jalankan di grup monitor).');
 					setWebMonitor(gameMode, m.chat);
 					if (typeof global.persistBotData === 'function') await global.persistBotData();
-						return m.reply(`✅ Grup ini ditetapkan sebagai monitor *${gameMode}*.`);
+						await m.reply(`✅ Grup ini ditetapkan sebagai monitor *${gameMode}*.`);
+						return sendAdminBack(naze, m, prefix);
 					}
 					break
 
@@ -1755,86 +1753,132 @@ if (_wasAdded) {
 			}
 			break
 
-				// ── Set Mode Pembayaran ─────────────────────────────────────────────
-				case 'adminmenu': {
+				// ── Panel Admin ─────────────────────────────────────────────────────
+				case 'adminmenu': case 'menuadmin': {
 					if (!isCreator) return m.reply(global.mess.owner);
+					await m.reply([
+						'━━━━━━━━━━━━━━━━━━━━━',
+						'👑 *PANEL ADMIN*',
+						'━━━━━━━━━━━━━━━━━━━━━',
+						'',
+						'Pilih panel dengan tombol di bawah. Setiap panel punya tombol *⬅️ Kembali*.',
+						'',
+						'💳 *Pembayaran* — status iPaymu, harga slot',
+						'📡 *Monitor* — jadikan grup ini grup monitor',
+						'🎮 *Mode & status* — mode BR/CS dan ringkasan',
+						'📖 *Panduan owner* — cara memasang grup & alur peserta',
+						'',
+						`Cadangan jika tombol tidak muncul: ${prefix}adminpaymentmenu, ${prefix}adminmonitormenu, ${prefix}adminsessionmenu, ${prefix}panduanowner`,
+					].join('\n'));
 					await naze.sendListMsg(m.chat, {
 						title: 'PANEL ADMIN BOT',
 						subtitle: 'Pengaturan turnamen & pembayaran',
-						text: 'Pilih panel yang ingin dibuka. Tombol ini hanya dapat digunakan owner.',
+						text: 'Tombol ini hanya dapat digunakan owner.',
 						footer: 'WarungFT · Admin',
 						buttons: [
-							{ name: 'quick_reply', buttonParamsJson: { display_text: 'Pembayaran', id: `${prefix}adminpaymentmenu` } },
-							{ name: 'quick_reply', buttonParamsJson: { display_text: 'Monitor', id: `${prefix}adminmonitormenu` } },
-							{ name: 'quick_reply', buttonParamsJson: { display_text: 'Mode BR/CS & status', id: `${prefix}adminsessionmenu` } },
+							{ name: 'quick_reply', buttonParamsJson: { display_text: '💳 Pembayaran', id: `${prefix}adminpaymentmenu` } },
+							{ name: 'quick_reply', buttonParamsJson: { display_text: '📡 Monitor', id: `${prefix}adminmonitormenu` } },
+							{ name: 'quick_reply', buttonParamsJson: { display_text: '🎮 Mode BR/CS & status', id: `${prefix}adminsessionmenu` } },
+							{ name: 'quick_reply', buttonParamsJson: { display_text: '📖 Panduan owner', id: `${prefix}panduanowner` } },
 						]
 					}, { quoted: m });
 					break;
 				}
-					case 'adminpaymentmenu': {
-						if (!isCreator) return m.reply(global.mess.owner);
-						await naze.sendListMsg(m.chat, {
-							title: 'PENGATURAN PEMBAYARAN',
-							text: 'Pilih gateway dengan .setgateway midtrans/ipaymu. Mode otomatis memerlukan credential gateway di environment Pterodactyl; manual memakai verifikasi admin.',
-							footer: 'Perubahan mode berlaku untuk pendaftaran berikutnya',
-							buttons: [
-								{ name: 'quick_reply', buttonParamsJson: { display_text: 'Aktifkan gateway otomatis', id: `${prefix}setmode auto` } },
-								{ name: 'quick_reply', buttonParamsJson: { display_text: 'Pilih iPaymu', id: `${prefix}setgateway ipaymu` } },
-								{ name: 'quick_reply', buttonParamsJson: { display_text: 'Pilih Midtrans', id: `${prefix}setgateway midtrans` } },
-								{ name: 'quick_reply', buttonParamsJson: { display_text: 'Manual + bukti transfer', id: `${prefix}setmode manual` } },
-								{ name: 'quick_reply', buttonParamsJson: { display_text: 'Cek konfigurasi iPaymu', id: `${prefix}setipaymu` } },
-							]
+				case 'adminpaymentmenu': {
+					if (!isCreator) return m.reply(global.mess.owner);
+					await m.reply([
+						'💳 *PANEL PEMBAYARAN*',
+						'',
+						'Metode pembayaran: *iPaymu* (otomatis). Mode manual dan Midtrans sudah dinonaktifkan.',
+						'',
+						`• *Lihat status & harga* — ${prefix}infomode`,
+						`• *Cek konfigurasi iPaymu* — ${prefix}setipaymu`,
+						`• Ubah harga: *${prefix}setharga [slot] [nominal]*, contoh *${prefix}setharga 11 15000*`,
+						'',
+						'Credential iPaymu diisi di environment panel Pterodactyl (IPAYMU_VA, IPAYMU_API_KEY, BOT_PUBLIC_URL), lalu restart bot.',
+					].join('\n'));
+					await naze.sendListMsg(m.chat, {
+						title: 'PENGATURAN PEMBAYARAN',
+						text: 'Pilih aksi. Gunakan Kembali untuk ke panel utama.',
+						footer: 'Berlaku untuk pendaftaran berikutnya',
+						buttons: [
+							{ name: 'quick_reply', buttonParamsJson: { display_text: 'Lihat status & harga', id: `${prefix}infomode` } },
+							{ name: 'quick_reply', buttonParamsJson: { display_text: 'Cek konfigurasi iPaymu', id: `${prefix}setipaymu` } },
+							{ name: 'quick_reply', buttonParamsJson: { display_text: '⬅️ Kembali ke Panel Admin', id: `${prefix}adminmenu` } },
+						]
 					}, { quoted: m });
 					break;
 				}
 				case 'adminmonitormenu': {
 					if (!isCreator) return m.reply(global.mess.owner);
+					await m.reply([
+						'📡 *PANEL MONITOR*',
+						'',
+						'Grup monitor menerima laporan pembayaran dan info grup penuh.',
+						'',
+						'*Cara:* masuk ke grup yang ingin dijadikan monitor, kirim *' + prefix + 'adminmonitormenu* di sana, lalu tekan tombolnya.',
+						'',
+						`• *Monitor BR* — ${prefix}webmonitor BR`,
+						`• *Monitor CS* — ${prefix}webmonitor CS`,
+						`• *Monitor umum* — ${prefix}monitor`,
+					].join('\n'));
 					await naze.sendListMsg(m.chat, {
 						title: 'PENGATURAN GRUP MONITOR',
-						text: 'Kirim panel ini di dalam grup monitor yang ingin ditetapkan. Tombol BR/CS menetapkan grup ini untuk mode terkait; tombol umum menetapkan fallback monitor.',
+						text: 'Tombol di bawah menetapkan *grup tempat panel ini dikirim* sebagai monitor.',
 						footer: 'Hanya owner yang dapat mengubah monitor',
 						buttons: [
 							{ name: 'quick_reply', buttonParamsJson: { display_text: 'Jadikan monitor BR', id: `${prefix}webmonitor BR` } },
 							{ name: 'quick_reply', buttonParamsJson: { display_text: 'Jadikan monitor CS', id: `${prefix}webmonitor CS` } },
 							{ name: 'quick_reply', buttonParamsJson: { display_text: 'Jadikan monitor umum', id: `${prefix}monitor` } },
+							{ name: 'quick_reply', buttonParamsJson: { display_text: '⬅️ Kembali ke Panel Admin', id: `${prefix}adminmenu` } },
 						]
 					}, { quoted: m });
 					break;
 				}
 				case 'adminsessionmenu': {
 					if (!isCreator) return m.reply(global.mess.owner);
+					await m.reply([
+						'🎮 *MODE BR/CS & STATUS*',
+						'',
+						'Mode ini menentukan ke grup monitor mana notifikasi pembayaran pendaftaran WhatsApp dikirim.',
+						'',
+						`• *Pendaftaran BR* — ${prefix}setgame BR`,
+						`• *Pendaftaran CS* — ${prefix}setgame CS`,
+						`• *Status & harga* — ${prefix}infomode`,
+						`• Daftar grup: ${prefix}listgrub`,
+						`• Tutup/buka pendaftaran: ${prefix}close daftar / ${prefix}open daftar`,
+					].join('\n'));
 					await naze.sendListMsg(m.chat, {
 						title: 'MODE PENDAFTARAN & STATUS',
-							text: 'Pilih mode pendaftaran WhatsApp, cek gateway pembayaran aktif, dan harga slot.',
+						text: 'Pilih mode pendaftaran WhatsApp atau lihat status.',
 						footer: 'BR dan CS memakai grup monitor masing-masing',
 						buttons: [
 							{ name: 'quick_reply', buttonParamsJson: { display_text: 'Pendaftaran BR', id: `${prefix}setgame BR` } },
 							{ name: 'quick_reply', buttonParamsJson: { display_text: 'Pendaftaran CS', id: `${prefix}setgame CS` } },
 							{ name: 'quick_reply', buttonParamsJson: { display_text: 'Lihat status & harga', id: `${prefix}infomode` } },
+							{ name: 'quick_reply', buttonParamsJson: { display_text: '⬅️ Kembali ke Panel Admin', id: `${prefix}adminmenu` } },
 						]
 					}, { quoted: m });
 					break;
 				}
-				// ── Set Mode Pembayaran ─────────────────────────────────────────────
+				// ── Pembayaran: hanya iPaymu ───────────────────────────────────────
 				case 'setmode': {
 					if (!isCreator) return m.reply(global.mess.owner);
 					const _mode = (args[0] || '').toLowerCase();
+					if (!manualPaymentAllowed()) {
+						await m.reply('ℹ️ Pembayaran memakai *iPaymu otomatis*. Mode manual dan Midtrans sudah dinonaktifkan.\nCek konfigurasi dengan *' + prefix + 'setipaymu*.');
+						return sendAdminBack(naze, m, prefix);
+					}
 					if (!['manual', 'auto'].includes(_mode)) return m.reply('Format: *.setmode manual* atau *.setmode auto*');
-					if (_mode === 'auto' && set.paymentGateway === 'ipaymu' && (!isIpaymuConfigured() || !String(process.env.BOT_PUBLIC_URL || '').trim().startsWith('https://'))) return m.reply('⚠️ IPAYMU_VA, IPAYMU_API_KEY, dan BOT_PUBLIC_URL HTTPS wajib tersedia. Ketik *.setipaymu* untuk petunjuk.');
-					if (_mode === 'auto' && set.paymentGateway !== 'ipaymu' && !isMidtransConfigured()) return m.reply('⚠️ MIDTRANS_SERVER_KEY belum tersedia di environment Pterodactyl. Ketik *.setmidtrans* untuk petunjuk.');
+					if (_mode === 'auto' && (!isIpaymuConfigured() || !String(process.env.BOT_PUBLIC_URL || '').trim().startsWith('https://'))) return m.reply('⚠️ IPAYMU_VA, IPAYMU_API_KEY, dan BOT_PUBLIC_URL HTTPS wajib tersedia. Ketik *.setipaymu* untuk petunjuk.');
 					set.paymentMode = _mode;
-					const _providerLabel = set.paymentGateway === 'ipaymu' ? 'iPaymu checkout' : 'QRIS Midtrans';
-					const _modeLabel = _mode === 'auto' ? `✅ *OTOMATIS* — ${_providerLabel}, peserta diproses setelah notifikasi pembayaran sah` : '🔧 *MANUAL* — Admin verifikasi bukti TF seperti biasa';
-					await m.reply(`Mode pembayaran diubah ke:\n${_modeLabel}`);
-					break;
+					await m.reply(`Mode pembayaran diubah ke: ${_mode === 'auto' ? '✅ *OTOMATIS* (iPaymu)' : '🔧 *MANUAL* (PAYMENT_ALLOW_MANUAL aktif)'}`);
+					return sendAdminBack(naze, m, prefix);
 				}
 				case 'setgateway': {
 					if (!isCreator) return m.reply(global.mess.owner);
-					const gateway = String(args[0] || '').trim().toLowerCase();
-					if (!['midtrans', 'ipaymu'].includes(gateway)) return m.reply('Format: *.setgateway midtrans* atau *.setgateway ipaymu*');
-					set.paymentGateway = gateway;
-					const configured = gateway === 'ipaymu' ? isIpaymuConfigured() : isMidtransConfigured();
-					return m.reply(`✅ Gateway pembayaran diubah ke *${gateway.toUpperCase()}*.\nKonfigurasi: ${configured ? 'tersedia' : 'belum tersedia'}\nMode saat ini: *${set.paymentMode || 'manual'}*. Perintah ini hanya memengaruhi pendaftaran baru.`);
+					await m.reply('ℹ️ Gateway pembayaran dikunci ke *iPaymu*. Midtrans sudah dinonaktifkan.');
+					return sendAdminBack(naze, m, prefix);
 				}
 			// ── Set Harga Slot ────────────────────────────────────────────────────
 			case 'setharga': {
@@ -1846,42 +1890,46 @@ if (_wasAdded) {
 				set.slotPrice[_shSlot] = _shNom;
 				const _shFmt = new Intl.NumberFormat('id-ID').format(_shNom);
 				await m.reply(`✅ Harga Slot *${_shSlot}* diset ke *Rp ${_shFmt}*`);
+				await sendAdminBack(naze, m, prefix, [{ name: 'quick_reply', buttonParamsJson: { display_text: 'Lihat status & harga', id: `${prefix}infomode` } }]);
 				break;
 			}
-      // ── Status/config Midtrans ───────────────────────────────────────────
+      // ── Midtrans dinonaktifkan ───────────────────────────────────────────
       case 'setmidtrans': {
         if (!isCreator) return m.reply(global.mess.owner);
-        if (isMidtransConfigured()) return m.reply('✅ MIDTRANS_SERVER_KEY tersedia. Pilih gateway dengan *.setgateway midtrans*, lalu aktifkan *.setmode auto*. Pastikan QRIS aktif di dashboard Midtrans dan webhook: /midtrans/webhook.');
-        await m.reply('⚠️ Isi environment Pterodactyl (jangan kirim secret di WhatsApp):\nMIDTRANS_SERVER_KEY\nMIDTRANS_MODE=sandbox atau production\n\nURL notifikasi Midtrans: https://DOMAIN-BOT/midtrans/webhook. Gunakan Server Key dari environment yang sama; transaksi memerlukan QRIS GoPay aktif di akun Midtrans. Restart bot setelah disimpan.');
-        break;
+        await m.reply('ℹ️ Midtrans sudah dinonaktifkan. Pembayaran memakai *iPaymu*. Ketik *' + prefix + 'setipaymu* untuk cek konfigurasi.');
+        return sendAdminBack(naze, m, prefix);
       }
       case 'setipaymu': {
         if (!isCreator) return m.reply(global.mess.owner);
         const base = String(process.env.BOT_PUBLIC_URL || '').replace(/\/+$/, '');
-        if (isIpaymuConfigured()) return m.reply(`✅ Credential iPaymu tersedia. Set gateway dengan *.setgateway ipaymu* lalu aktifkan *.setmode auto*.\nURL callback yang harus didaftarkan pada dashboard iPaymu: ${base ? `${base}/ipaymu/webhook` : 'BOT_PUBLIC_URL belum diatur'}`);
-        await m.reply('⚠️ Isi environment Pterodactyl (jangan kirim secret di WhatsApp):\nIPAYMU_VA\nIPAYMU_API_KEY\nIPAYMU_MODE=sandbox atau production\nBOT_PUBLIC_URL=https://subdomain-tunnel-anda.example.com\n\nDaftarkan URL notifikasi publik BOT_PUBLIC_URL/ipaymu/webhook pada dashboard iPaymu. Setelah disimpan, restart bot, lalu gunakan *.setgateway ipaymu* dan *.setmode auto*.');
-        break;
+        const publicOk = base.startsWith('https://');
+        if (isIpaymuConfigured() && publicOk) {
+          await m.reply(`✅ iPaymu siap dipakai.\nURL callback yang harus terdaftar di dashboard iPaymu:\n${base}/ipaymu/webhook\n\nPendaftaran WhatsApp otomatis memakai iPaymu. Ketik *${prefix}infomode* untuk melihat harga.`);
+        } else {
+          await m.reply(`⚠️ Konfigurasi iPaymu belum lengkap.\n• Credential: ${isIpaymuConfigured() ? '✅' : '❌ IPAYMU_VA / IPAYMU_API_KEY'}\n• Alamat publik bot: ${publicOk ? '✅' : '❌ BOT_PUBLIC_URL (harus HTTPS)'}\n\nIsi environment di panel Pterodactyl (jangan kirim secret lewat WhatsApp):\nIPAYMU_VA\nIPAYMU_API_KEY\nIPAYMU_MODE=sandbox atau production\nBOT_PUBLIC_URL=https://alamat-tunnel-bot-anda\n\nDaftarkan URL notifikasi BOT_PUBLIC_URL/ipaymu/webhook di dashboard iPaymu, lalu restart bot.\n\nSelama belum lengkap, pendaftaran WhatsApp menampilkan pesan "pembayaran belum tersedia".`);
+        }
+        return sendAdminBack(naze, m, prefix);
       }
       case 'setgame': {
         if (!isCreator) return m.reply(global.mess.owner);
         const mode = String(args[0] || '').toUpperCase();
         if (!['BR', 'CS'].includes(mode)) return m.reply('Format: *.setgame BR* atau *.setgame CS*. Mode ini menentukan grup monitor untuk notifikasi pembayaran otomatis.');
         set.paymentGameMode = mode;
-        return m.reply(`✅ Mode pendaftaran WhatsApp diset ke *${mode}*. Notifikasi pembayaran otomatis dikirim ke monitor ${mode} (atau grup monitor umum jika belum diset).`);
+        await m.reply(`✅ Mode pendaftaran WhatsApp diset ke *${mode}*. Notifikasi pembayaran otomatis dikirim ke monitor ${mode} (atau grup monitor umum jika belum diset).`);
+        return sendAdminBack(naze, m, prefix);
       }
 
 			// ── Info mode & harga saat ini ───────────────────────────────────────
       case 'infomode': {
         if (!isCreator) return m.reply(global.mess.owner);
-        const _imMode = set.paymentMode || 'manual';
-        const _gateway = set.paymentGateway || 'midtrans';
-        const _gatewayStatus = _gateway === 'ipaymu' ? (isIpaymuConfigured() ? '✅ IPAYMU_VA/API_KEY tersedia' : '⚠️ credential iPaymu belum ada') : (isMidtransConfigured() ? '✅ MIDTRANS_SERVER_KEY tersedia' : '⚠️ MIDTRANS_SERVER_KEY belum ada');
-        const _im11 = new Intl.NumberFormat('id-ID').format(set.slotPrice?.['11'] || 10000);
-        const _im33 = new Intl.NumberFormat('id-ID').format(set.slotPrice?.['33'] || 10000);
-        const _im44 = new Intl.NumberFormat('id-ID').format(set.slotPrice?.['44'] || 10000);
         const _pendingCount = Object.values(db.game.autoPayOrders || {}).filter(o => o.status === 'pending').length;
-        await m.reply('╔══════════════════════╗\n║  ⚙️ *INFO PAYMENT MODE*  ║\n╚══════════════════════╝\n\n*Gateway:* ' + _gateway.toUpperCase() + '\n*Mode:* ' + (_imMode === 'auto' ? '✅ OTOMATIS (' + (_gateway === 'ipaymu' ? 'iPaymu checkout' : 'Midtrans QRIS') + ')' : '🔧 MANUAL') + '\n*Konfigurasi:* ' + _gatewayStatus + '\n\n*Harga Slot:*\n• Slot 11: Rp ' + _im11 + '\n• Slot 33: Rp ' + _im33 + '\n• Slot 44: Rp ' + _im44 + '\n\n*Order auto pending:* ' + _pendingCount + '\n\n_Ubah gateway: .setgateway midtrans/ipaymu_\n_Ubah mode: .setmode manual/auto_\n_Harga: .setharga [slot] [nominal]_\n_Mode BR/CS: .setgame BR/CS_\n_Konfigurasi: .setmidtrans / .setipaymu_');
-        break;
+        await m.reply(buildPaymentInfo(prefix, {
+          configured: isIpaymuConfigured(),
+          publicUrlOk: String(process.env.BOT_PUBLIC_URL || '').trim().startsWith('https://'),
+          prices: { '11': set.slotPrice?.['11'] || 10000, '33': set.slotPrice?.['33'] || 10000, '44': set.slotPrice?.['44'] || 10000 },
+          pending: _pendingCount,
+        }));
+        return sendAdminBack(naze, m, prefix, [{ name: 'quick_reply', buttonParamsJson: { display_text: 'Menu pembayaran', id: `${prefix}adminpaymentmenu` } }]);
       }
 
 			// Daftar Blacklist Turnamen
@@ -2061,7 +2109,8 @@ break
 				if (!isCreator) return m.reply(global.mess.owner);
 				if (!m.isGroup) return m.reply('Perintah ini hanya bisa digunakan di dalam grup!');
 				set.monitorGroup = m.chat;
-				await m.reply('Grup ini telah dijadikan *Monitor Group*!\nSemua bukti pembayaran turnamen akan dikirim ke sini.');
+				await m.reply('Grup ini telah dijadikan *Monitor Group*!\nSemua laporan pembayaran turnamen akan dikirim ke sini.');
+				await sendAdminBack(naze, m, prefix);
 			}
 			break
 
@@ -5444,7 +5493,18 @@ Select Bot Settings:
 			break
 			
 			// Menu
+			case 'panduan': case 'caradaftar': case 'guide': {
+				return m.reply(buildParticipantGuide(prefix));
+			}
+			break
+			case 'panduanowner': case 'ownerguide': {
+				if (!isCreator) return m.reply(global.mess.owner);
+				await m.reply(buildOwnerGuide(prefix));
+				return sendAdminBack(naze, m, prefix);
+			}
+			break
 			case 'menu': {
+				if (args[0] !== 'set') return m.reply(buildMainMenu(prefix));
 				if (args[0] == 'set') {
 					if (!isCreator) return m.reply(mess.owner)
 					if (['1','2','3'].includes(args[1])) {

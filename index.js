@@ -21,7 +21,6 @@ import { parsePhoneNumber } from 'awesome-phonenumber';
 import WAConnection, { useMultiFileAuthState, Browsers, DisconnectReason, makeCacheableSignalKeyStore, fetchLatestWaWebVersion, jidNormalizedUser } from 'baileys';
 
 import { app, server, PORT } from './src/server.js';
-import { isMidtransConfigured } from './src/midtrans.js';
 import { dataBase, cmdDel, checkStatus } from './src/database.js';
 import { assertInstalled, customHttpsAgent } from './lib/function.js';
 import { GroupParticipantsUpdate, MessagesUpsert, Solving } from './src/message.js';
@@ -148,6 +147,8 @@ print('Date & Time', new Date().toLocaleString('en-US', { timeZone: 'Asia/Jakart
 console.log(chalk.green.bold('╚' + ('═'.repeat(30))));
 server.listen(PORT, () => {
 	console.log('App listened on port', PORT);
+	const otpLen = (process.env.BOTWA_OTP_TOKEN || '').length;
+	console.log('[otp-relay]', otpLen >= 32 ? `siap (token terbaca, ${otpLen} karakter)` : otpLen > 0 ? `TOKEN TERLALU PENDEK (${otpLen} karakter, minimal 32)` : 'BELUM AKTIF: BOTWA_OTP_TOKEN kosong atau tidak terbaca (cek file .env di folder bot)');
 });
 
 /*
@@ -331,28 +332,6 @@ async function startNazeBot() {
 					db.set[botNumber].join = true
 				}
 			}
-			// ── PM ke owner: pilih mode pembayaran ──────────────────────────────
-			setTimeout(async () => {
-				try {
-					const _pmSet = global.db?.set?.[botNumber];
-					if (!_pmSet) return;
-					const _curMode = _pmSet.paymentMode || 'manual';
-					const _midtransStatus = isMidtransConfigured() ? '✅ Server Key Midtrans tersedia' : '⚠️ MIDTRANS_SERVER_KEY belum ada';
-					const _modeLabel = _curMode === 'auto' ? `✅ OTOMATIS (MIDTRANS QRIS)` : `🔧 MANUAL (verifikasi admin)`;
-					const _keyStatus = _midtransStatus;
-					const _pm11 = new Intl.NumberFormat('id-ID').format(_pmSet.slotPrice?.['11'] || 10000);
-					const _pm33 = new Intl.NumberFormat('id-ID').format(_pmSet.slotPrice?.['33'] || 10000);
-					const _pm44 = new Intl.NumberFormat('id-ID').format(_pmSet.slotPrice?.['44'] || 10000);
-					for (const ownerId of global.owner) {
-						const ownerJid = ownerId + '@s.whatsapp.net';
-						await naze.sendMessage(ownerJid, {
-								text: `━━━━━━━━━━━━━━━━━━━━━\n🤖 *BOT TOURNAMENT ONLINE!*\n━━━━━━━━━━━━━━━━━━━━━\n\n📋 *Mode Pembayaran Saat Ini:*\n${_modeLabel}\n${_keyStatus}\n\n💰 *Harga Slot:*\n• Slot 11: Rp ${_pm11}\n• Slot 33: Rp ${_pm33}\n• Slot 44: Rp ${_pm44}\n\nBuka panel tombol admin dengan *.adminmenu* untuk mengatur pembayaran, monitor BR/CS, dan status. Perintah tetap tersedia jika tombol tidak tampil.\n━━━━━━━━━━━━━━━━━━━━━`
-						}).catch(() => {});
-					}
-				} catch (_eStart) {
-					console.error('[Startup PM Error]', _eStart);
-				}
-			}, 5000); // delay 5 detik supaya koneksi stabil
 		}
 		if (qr) {
 			if (!pairingCode) qrcode.generate(qr, { small: true })

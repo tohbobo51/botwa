@@ -147,6 +147,39 @@ function sendSessionFull(client, scheduleId, session) {
   })();
 }
 
+// Sesi yang tertaut ke SIKLUS harian dipakai ulang tiap hari. Saat pendaftaran pertama hari baru masuk,
+// status hari kemarin dibersihkan: peserta lama dikeluarkan, grup ditutup lagi, timer dan penanda penuh direset.
+async function rollSessionDay(client, key, session, day, payload) {
+  const oldTimer = timers.get(key);
+  if (oldTimer) { clearTimeout(oldTimer); timers.delete(key); }
+  const leaving = [];
+  for (const entry of session.registrations || []) {
+    try { leaving.push(normalizeJid(entry.whatsappNumber)); } catch { /* nomor tidak valid, lewati */ }
+  }
+  const monitor = global.db?.game?.[session.gameMode === 'BR' ? 'webMonitorBR' : 'webMonitorCS'];
+  if (leaving.length) {
+    try {
+      await client.groupParticipantsUpdate(session.groupJid, leaving, 'remove');
+    } catch (error) {
+      console.warn('[web-slots] gagal mengeluarkan peserta sesi kemarin:', error?.message || error);
+      if (monitor) await client.sendMessage(monitor, { text: `⚠️ Sesi baru ${session.scheduleLabel || key}: gagal mengeluarkan ${leaving.length} peserta hari sebelumnya dari grup. Keluarkan manual.` }).catch(() => {});
+    }
+  }
+  await client.groupSettingUpdate(session.groupJid, 'announcement').catch(() => {});
+  session.day = day;
+  session.registrations = [];
+  session.capacityReached = false;
+  session.fullNotified = false;
+  session.opened = false;
+  delete session.openAt;
+  delete session.openedAt;
+  delete session.pairing;
+  delete session.lastOprGasMessageId;
+  if (payload?.scheduleLabel) session.scheduleLabel = String(payload.scheduleLabel).slice(0, 120);
+  await persist();
+  if (monitor) await client.sendMessage(monitor, { text: `🔄 Sesi harian ${session.scheduleLabel || key} dimulai untuk ${day}. Peserta hari sebelumnya dikeluarkan (${leaving.length}) dan grup ditutup lagi.` }).catch(() => {});
+}
+
 async function processWebRegistration(client, payload) {
   const all = sessions();
   const scheduleId = String(payload?.scheduleId || '').trim();
@@ -154,10 +187,21 @@ async function processWebRegistration(client, payload) {
   const gameMode = String(payload?.gameMode || '').toUpperCase();
   if (!scheduleId || !registrationId || !['BR', 'CS'].includes(gameMode)) throw new Error('scheduleId, registrationId, atau gameMode tidak valid.');
   if (!payload?.whatsappNumber || !payload?.teamName || !payload?.representative) throw new Error('Data pendaftaran belum lengkap.');
-  const session = all[scheduleId];
+  // Grup tertaut ke siklus harian (ID tetap) bila ada; jadwal lama tanpa siklus memakai ID jadwal
+  const cycleId = String(payload?.cycleId || '').trim();
+  const key = cycleId && all[cycleId] ? cycleId : scheduleId;
+  const session = all[key];
   if (!session) throw Object.assign(new Error('Grup sesi belum ditautkan oleh admin bot.'), { status: 409 });
   if (session.gameMode !== gameMode) throw Object.assign(new Error('Mode pendaftaran tidak cocok dengan grup sesi.'), { status: 409 });
-  if (session.scheduleLabel === scheduleId && payload.scheduleLabel) session.scheduleLabel = String(payload.scheduleLabel).slice(0, 120);
+  const day = String(payload?.slotDate || '').trim();
+  if (session.cycleId && day) {
+    if (session.day && day < session.day) throw Object.assign(new Error('Sesi untuk tanggal itu sudah berganti.'), { status: 409 });
+    if (session.day !== day) await rollSessionDay(client, key, session, day, payload);
+  }
+  if (session.scheduleLabel === key && payload.scheduleLabel) session.scheduleLabel = String(payload.scheduleLabel).slice(0, 120);
+  const movedNote = payload.movedFrom
+    ? `\nℹ️ Sesi *${String(payload.movedFrom).slice(0, 60)}* sudah penuh, jadi pendaftaran Anda otomatis dipindahkan ke sesi berikutnya (pembayaran tetap berlaku).\n`
+    : '';
   if (payload.registrationStatus && payload.registrationStatus !== 'DITERIMA') throw Object.assign(new Error('Pendaftaran belum diterima website.'), { status: 409 });
   if (payload.paymentStatus && payload.paymentStatus !== 'TERVERIFIKASI') throw Object.assign(new Error('Pembayaran belum diverifikasi website.'), { status: 409 });
   const websiteCapacity = Number(payload.scheduleCapacity);
@@ -165,7 +209,7 @@ async function processWebRegistration(client, payload) {
   session.capacityReached = Boolean(payload.scheduleFull);
   const priorEntry = session.registrations.find((r) => r.registrationId === registrationId);
   if (priorEntry && !priorEntry.addFailed) {
-    sendSessionFull(client, scheduleId, session);
+    sendSessionFull(client, key, session);
     return { ok: true, duplicate: true, session: session.scheduleLabel };
   }
   if (priorEntry?.addFailed) session.registrations = session.registrations.filter((r) => r.registrationId !== registrationId);
@@ -194,7 +238,7 @@ async function processWebRegistration(client, payload) {
     try {
       const inviteCode = await client.groupInviteCode(session.groupJid);
       entry.inviteSentAt = Date.now();
-      await client.sendMessage(jid, { text: `✅ *Pendaftaran ${gameMode} terkonfirmasi*\nTim: *${entry.teamName}*\nSesi: *${session.scheduleLabel || scheduleId}*\n\nBot belum dapat menambahkan nomor Anda otomatis. Silakan masuk lewat tautan undangan ini:\nhttps://chat.whatsapp.com/${inviteCode}\n\nSimpan nomor bot ini agar pemberitahuan sesi dan bantuan dapat diterima.` });
+      await client.sendMessage(jid, { text: `✅ *Pendaftaran ${gameMode} terkonfirmasi*\nTim: *${entry.teamName}*\nSesi: *${session.scheduleLabel || key}*\n\nBot belum dapat menambahkan nomor Anda otomatis.${movedNote} Silakan masuk lewat tautan undangan ini:\nhttps://chat.whatsapp.com/${inviteCode}\n\nSimpan nomor bot ini agar pemberitahuan sesi dan bantuan dapat diterima.` });
     } catch (error) {
       entry.addFailed = true;
       const monitor = global.db?.game?.[gameMode === 'BR' ? 'webMonitorBR' : 'webMonitorCS'];
@@ -203,7 +247,7 @@ async function processWebRegistration(client, payload) {
       throw Object.assign(new Error('Gagal menambahkan peserta dan membuat tautan undangan; admin telah diberi tahu.'), { status: 502 });
     }
   } else {
-    await client.sendMessage(jid, { text: `✅ *Pendaftaran ${gameMode} terkonfirmasi*\nTim: *${entry.teamName}*\nSesi: *${session.scheduleLabel || scheduleId}*\n\nAnda sudah dimasukkan ke grup WhatsApp sesi. Simpan nomor bot ini agar pemberitahuan dan bantuan sesi dapat diterima.` });
+    await client.sendMessage(jid, { text: `✅ *Pendaftaran ${gameMode} terkonfirmasi*\nTim: *${entry.teamName}*\nSesi: *${session.scheduleLabel || key}*${movedNote}\n\nAnda sudah dimasukkan ke grup WhatsApp sesi. Simpan nomor bot ini agar pemberitahuan dan bantuan sesi dapat diterima.` });
   }
   if (Array.isArray(payload.acceptedRegistrations)) {
     const priorById = new Map(session.registrations.map((entry) => [entry.registrationId, entry]));
@@ -218,12 +262,13 @@ async function processWebRegistration(client, payload) {
       }));
   }
   await persist();
-  sendSessionFull(client, scheduleId, session);
-  return { ok: true, method: added ? 'direct' : 'invite', session: session.scheduleLabel || scheduleId, scheduleFull: session.capacityReached };
+  sendSessionFull(client, key, session);
+  return { ok: true, method: added ? 'direct' : 'invite', session: session.scheduleLabel || key, scheduleFull: session.capacityReached };
 }
 
 export async function handleWebRegistration(client, payload) {
-  const scheduleId = String(payload?.scheduleId || '').trim();
+  const cycleId = String(payload?.cycleId || '').trim();
+  const scheduleId = (cycleId && sessions()[cycleId] ? cycleId : String(payload?.scheduleId || '').trim());
   const previous = sessionLocks.get(scheduleId) || Promise.resolve();
   let release;
   const current = new Promise((resolve) => { release = resolve; });
@@ -237,19 +282,24 @@ export async function handleWebRegistration(client, payload) {
   }
 }
 
-export function linkWebSession({ scheduleId, gameMode, groupJid, label, capacity }) {
+export function linkWebSession({ scheduleId, cycleId, day, gameMode, groupJid, label, capacity }) {
   const all = sessions();
   const mode = String(gameMode || '').toUpperCase();
-  if (!scheduleId || !CAPACITY[mode]) throw new Error('Format: .webslot [scheduleId] [BR|CS]');
-  const existing = all[scheduleId];
-  if (existing && existing.groupJid !== groupJid) throw new Error('ID jadwal ini sudah tertaut ke grup WhatsApp lain. Periksa sesi yang sudah ada sebelum mengubah pemetaan.');
-  if (Object.entries(all).some(([id, session]) => id !== scheduleId && session.groupJid === groupJid)) {
-    throw new Error('Grup ini sudah tertaut ke ID jadwal lain. Gunakan grup khusus untuk setiap jadwal agar peserta tidak tercampur.');
+  // Jadwal hasil siklus harian: tautkan ke ID siklus (tetap tiap hari), bukan ke jadwal hari ini
+  const key = String(cycleId || scheduleId || '').trim();
+  if (!key || !CAPACITY[mode]) throw new Error('Format: .webslot [scheduleId] [BR|CS]');
+  const existing = all[key];
+  if (existing && existing.groupJid !== groupJid) throw new Error('Siklus/jadwal ini sudah tertaut ke grup WhatsApp lain. Periksa sesi yang sudah ada sebelum mengubah pemetaan.');
+  if (existing && cycleId) return Object.assign(existing, { alreadyLinked: true });
+  if (Object.entries(all).some(([id, session]) => id !== key && session.groupJid === groupJid)) {
+    throw new Error('Grup ini sudah tertaut ke sesi lain. Gunakan grup khusus untuk setiap siklus/jadwal agar peserta tidak tercampur.');
   }
   if (existing?.registrations?.length) throw new Error('Sesi ini sudah memiliki pendaftar dan tidak bisa ditautkan ulang.');
   const websiteCapacity = Number(capacity);
-  all[scheduleId] = {
-    scheduleId,
+  all[key] = {
+    scheduleId: key,
+    cycleId: cycleId ? String(cycleId) : null,
+    day: day ? String(day) : null,
     gameMode: mode,
     groupJid,
     scheduleLabel: String(label || scheduleId),
@@ -260,7 +310,7 @@ export function linkWebSession({ scheduleId, gameMode, groupJid, label, capacity
     opened: false,
     linkedAt: Date.now(),
   };
-  return all[scheduleId];
+  return all[key];
 }
 
 export function setWebMonitor(mode, groupJid) {

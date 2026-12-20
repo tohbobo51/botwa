@@ -31,6 +31,15 @@ Di Pterodactyl untuk bot, atur:
 5. Pastikan `BOTWA_WEBHOOK_TOKEN` sama pada Vercel dan Pterodactyl, `WEBSITE_URL` mengarah ke website, serta `BOTWA_WEBHOOK_URL` mengarah ke bot. Deploy website dan restart bot.
 6. Untuk BR, isi teks OPR/GAS sesuai jadwal sesi. Jika baru ditambahkan setelah sesi penuh, jalankan `.brtimer` di grup sesi; panggilan berikutnya tidak akan mengatur ulang timer.
 
+## Siklus harian (jadwal otomatis tiap hari)
+
+Jadwal di website kini dibuat otomatis tiap hari dari **siklus** (mis. `20:00 C1`). ID jadwal berganti setiap hari, jadi grup ditautkan ke **ID siklus** yang tetap, bukan ke ID jadwal harian.
+
+- Tautkan sekali per siklus: di grup sesi jalankan `.webslot` lalu pilih jadwal hari ini dari siklus itu (atau `.webslot ID_JADWAL BR`). Bot menyimpan ID siklusnya, sehingga grup yang sama berlaku setiap hari. Menjalankan `.webslot` lagi di grup yang sama hanya menampilkan info, tanpa mengubah apa pun.
+- Pendaftaran pertama pada hari baru mereset sesi: peserta hari sebelumnya dikeluarkan dari grup, grup ditutup lagi, daftar tim/penanda penuh/timer dikosongkan, lalu grup monitor diberi tahu. Pendaftaran untuk tanggal yang sudah lewat ditolak.
+- Webhook website kini membawa `cycleId`, `slotDate`, `slotTime`, dan `movedFrom`. Bila `movedFrom` terisi, peserta dipindahkan otomatis dari sesi yang sudah penuh ke siklus berikutnya; bot menambahkan catatan itu pada pesan konfirmasi.
+- Jadwal lama tanpa siklus tetap memakai ID jadwal seperti sebelumnya.
+
 ## Alur otomatis
 
 - Setelah pembayaran diterima dan pendaftaran berstatus diterima, website mengirim ID pendaftaran, mode, nama tim, nick perwakilan, dan nomor WhatsApp ke bot melalui endpoint ber-token.

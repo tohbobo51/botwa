@@ -28,6 +28,13 @@ const closedNote = (s) => s.closedReason || (s.remaining <= 0 ? 'Slot penuh' : '
 
 const quick = (text, id) => ({ name: 'quick_reply', buttonParamsJson: { display_text: text, id } });
 
+function messageOptions(m) {
+	return {
+		quoted: m,
+		...(m.quoted?.fromMe && m.quoted.key ? { replaceMessageKey: m.quoted.key } : {}),
+	};
+}
+
 export async function startRegistration(naze, m, prefix) {
 	flows.delete(phoneOf(m));
 	await naze.sendListMsg(m.chat, {
@@ -40,7 +47,7 @@ export async function startRegistration(naze, m, prefix) {
 			quick('Daftar CS (Clash Squad)', `${prefix}regmode CS`),
 			{ name: 'cta_url', buttonParamsJson: { display_text: 'Daftar lewat website', url: 'https://warungft.my.id/daftar', merchant_url: 'https://warungft.my.id/daftar' } },
 		],
-	}, { quoted: m });
+	}, messageOptions(m));
 }
 
 const FORMAT_RE = /\b([1-4])\s*v(?:s)?\s*([1-4])\b/i;
@@ -83,7 +90,7 @@ export async function showSchedules(naze, m, prefix, modeArg, arg2, arg3) {
 				{ name: 'single_select', buttonParamsJson: { title: 'Pilih format', sections: [{ title: 'Format CS', rows }] } },
 				quick('⬅️ Kembali', `${prefix}daftar`),
 			],
-		}, { quoted: m });
+		}, messageOptions(m));
 	}
 	const all = mode === 'CS' ? modeAll.filter((s) => (csFormat === 'lain' ? !CS_FORMATS.includes(formatOf(s)) : formatOf(s) === csFormat)) : modeAll;
 	const modeLabel = mode === 'CS' ? `CS ${csFormat === 'lain' ? '' : csFormat}`.trim() : mode;
@@ -98,7 +105,7 @@ export async function showSchedules(naze, m, prefix, modeArg, arg2, arg3) {
 				quick(mode === 'BR' ? 'Lihat jadwal CS' : 'Lihat jadwal BR', `${prefix}regmode ${mode === 'BR' ? 'CS' : 'BR'}`),
 				{ name: 'cta_url', buttonParamsJson: { display_text: 'Buka website', url: 'https://warungft.my.id/daftar', merchant_url: 'https://warungft.my.id/daftar' } },
 			],
-		}, { quoted: m });
+		}, messageOptions(m));
 	}
 	// Semua jadwal tampil: dibagi per halaman karena WhatsApp membatasi 10 baris per daftar pilihan
 	const pages = Math.max(1, Math.ceil(ordered.length / PAGE_SIZE));
@@ -128,7 +135,7 @@ export async function showSchedules(naze, m, prefix, modeArg, arg2, arg3) {
 			{ name: 'single_select', buttonParamsJson: { title: 'Pilih jadwal', sections: [{ title: `Jadwal ${modeLabel}`, rows }] } },
 			quick('⬅️ Kembali', mode === 'CS' ? `${prefix}regmode CS` : `${prefix}daftar`),
 		],
-	}, { quoted: m });
+	}, messageOptions(m));
 }
 
 export async function chooseSchedule(naze, m, prefix, arg) {
@@ -157,7 +164,7 @@ export async function chooseSchedule(naze, m, prefix, arg) {
 				quick(`⬅️ Lihat jadwal ${schedule.gameMode}`, `${prefix}regmode ${schedule.gameMode}`),
 				{ name: 'cta_url', buttonParamsJson: { display_text: 'Buka website', url: 'https://warungft.my.id/daftar', merchant_url: 'https://warungft.my.id/daftar' } },
 			],
-		}, { quoted: m });
+		}, messageOptions(m));
 	}
 	flows.set(phone, { step: 'team', mode: schedule.gameMode, scheduleId: schedule.id, label: `${schedule.code} ${schedule.slotDate} ${schedule.slotTime}`, mode: schedule.gameMode, at: Date.now() });
 	await naze.sendListMsg(m.chat, {
@@ -166,13 +173,14 @@ export async function chooseSchedule(naze, m, prefix, arg) {
 			`Jadwal terpilih: *${schedule.code}* (${schedule.gameMode})`,
 			`${schedule.slotDate} ${schedule.slotTime} WIB · ${rupiah(schedule.fee)} · sisa ${schedule.remaining}/${schedule.maxSlots}`,
 			'',
-			...(schedule.gameMode === 'CS'
-				? ['Sekarang kirim *nama tim* saja.', '', 'Contoh:', 'RRQ Hoshi']
-				: ['Sekarang kirim *nama tim* dan *nick perwakilan* dalam satu pesan, dipisah tanda |', '', 'Contoh:', 'RRQ Hoshi | Budi07']),
+                'Sekarang kirim *nama tim* dan *nick perwakilan* dalam satu pesan, dipisah tanda |.',
+                '',
+                'Contoh:',
+                'RRQ Hoshi | Budi07',
 		].join('\n'),
 		footer: 'Batas waktu 10 menit',
 		buttons: [quick('Batal', `${prefix}regbatal`)],
-	}, { quoted: m });
+	}, messageOptions(m));
 }
 
 export function cancelRegistration(m) {
@@ -188,21 +196,13 @@ export async function handleRegistrationText(naze, m, body, prefix, isCmd) {
 	const clean = (v) => v.replace(/[=]/g, ' ').replace(/\s+/g, ' ').trim();
 	let teamName;
 	let representative;
-	if (flow.mode === 'CS') {
-		// Clash Squad: cukup nama tim (perwakilan otomatis memakai nama tim)
-		teamName = clean(body.split('\n')[0].split('|')[0]);
-		representative = teamName.slice(0, 20);
-		if (teamName.length < 3 || teamName.length > 30) {
-			await m.reply('Format belum sesuai. Kirim *NAMA TIM* saja (3–30 karakter).\nContoh: RRQ Hoshi');
-			return true;
-		}
-	} else {
-		const fields = body.split(/[|\n]/).map((v) => clean(v)).filter(Boolean);
-		if (fields.length !== 2 || fields[0].length < 3 || fields[0].length > 30 || fields[1].length < 2 || fields[1].length > 20) {
-			await m.reply('Format belum sesuai. Kirim: *NAMA TIM | NICK PERWAKILAN*\n(nama tim 3–30 karakter, nick 2–20 karakter)\nContoh: RRQ Hoshi | Budi07');
-			return true;
-		}
-		[teamName, representative] = fields;
+        {
+            const fields = body.split(/[|\n]/).map((v) => clean(v)).filter(Boolean);
+            if (fields.length !== 2 || fields[0].length < 3 || fields[0].length > 30 || fields[1].length < 2 || fields[1].length > 20) {
+                await m.reply('Format belum sesuai. Kirim: *NAMA TIM | NICK PERWAKILAN*\n(nama tim 3–30 karakter, nick 2–20 karakter)\nContoh: RRQ Hoshi | Budi07');
+                return true;
+            }
+            [teamName, representative] = fields;
 	}
 	try {
 		const result = await registerWebsiteSlot({ phone, userName: m.pushName || 'WhatsApp', scheduleId: flow.scheduleId, teamName, representative });
@@ -224,10 +224,9 @@ export async function handleRegistrationText(naze, m, body, prefix, isCmd) {
 		const buttons = [];
 		if (payUrl) buttons.push({ name: 'cta_url', buttonParamsJson: { display_text: 'Bayar QRIS', url: payUrl, merchant_url: payUrl } });
 		buttons.push(quick('Cek status', `${prefix}statusweb`));
-		await naze.sendListMsg(m.chat, { title: 'PEMBAYARAN', text: lines.join('\n'), footer: 'Kode: ' + r.code, buttons }, { quoted: m });
+		await naze.sendListMsg(m.chat, { title: 'PEMBAYARAN', text: lines.join('\n'), footer: 'Kode: ' + r.code, buttons }, messageOptions(m));
 	} catch (error) {
-		flows.delete(phone);
-		await m.reply(`❌ ${error.message}\n\nKetik *daftar* untuk memilih jadwal lagi.`);
+            await m.reply(`❌ ${error.message}\n\nFlow masih aktif. Perbaiki data atau ketik *batal* untuk membatalkan, lalu kirim ulang.`);
 	}
 	return true;
 }

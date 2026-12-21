@@ -742,6 +742,9 @@ async function Solving(naze, store) {
 	}
 	
 	naze.sendListMsg = async (jid, content = {}, options = {}) => {
+		if (options.replaceMessageKey) {
+			await naze.sendMessage(jid, { delete: options.replaceMessageKey }).catch(() => {})
+		}
 		const { text, caption, footer = '', title, subtitle, ai, contextInfo = {}, buttons = [], messageParamsJson = {}, mentions = [], ...media } = content;
 		const msg = await generateWAMessageFromContent(jid, {
 			viewOnceMessage: {

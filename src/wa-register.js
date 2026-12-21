@@ -221,7 +221,7 @@ export async function handleRegistrationText(naze, m, body, prefix, isCmd) {
 		flows.delete(phone);
 		const payUrl = result.payment?.paymentUrl;
 		const lines = [
-			'✅ *Slot berhasil ditahan*',
+			'✅ *Pendaftaran tersimpan*',
 			flow.mode === 'CS' ? `Tim: *${r.teamName}*` : `Tim: *${r.teamName}* (${r.representative})`,
 			`Jadwal: *${r.scheduleCode}* — ${r.slotDate} ${r.slotTime} WIB`,
 			`Biaya: *${rupiah(r.fee)}*`,
@@ -230,7 +230,7 @@ export async function handleRegistrationText(naze, m, body, prefix, isCmd) {
 			payUrl
 				? `Bayar lewat *QRIS* dengan menekan tombol *Bayar QRIS* di bawah. Pembayaran terdeteksi otomatis, tidak perlu kirim bukti.`
 				: `⚠️ ${result.paymentError || 'Tautan pembayaran belum tersedia.'}\nBayar lewat website: https://warungft.my.id/daftar (kode ${r.code}).`,
-			`Slot ditahan ${result.holdMinutes || 15} menit. Setelah pembayaran berhasil, kamu otomatis dimasukkan ke grup sesi.`,
+			'⚡ Slot belum dibebankan ke kuota sebelum pembayaran. Bayar segera; bila sesi asal penuh saat pembayaran terverifikasi, sistem otomatis memindahkan ke sesi C2 berikutnya.',
 		];
 		const buttons = [];
 		if (payUrl) buttons.push({ name: 'cta_url', buttonParamsJson: { display_text: 'Bayar QRIS', url: payUrl, merchant_url: payUrl } });

@@ -1175,7 +1175,9 @@ if (_wasAdded) {
 			const bodyLower = bodyTrim.toLowerCase();
 			// Pendaftaran lewat tombol: jadwal, kuota, dan harga diambil dari website.
 			try {
-				if (await handleProofImage(naze, m)) return;
+				// Batal diprioritaskan agar tidak diproses sebagai nama tim BR.
+					if (bodyLower === 'batal' || command === 'regbatal') return cancelRegistration(m);
+					if (await handleProofImage(naze, m)) return;
 				if (await handleRegistrationText(naze, m, bodyTrim, prefix, isCmd)) return;
 				if (bodyLower === 'daftar' && !m.prefix) {
 					const _bl = (set.tournamentBlacklist || {})[m.sender];
@@ -1592,7 +1594,7 @@ if (_wasAdded) {
 						try {
 							const result = await registerWebsiteSlot({ phone: m.sender.split('@')[0], userName: m.pushName || 'WhatsApp', scheduleId: fields[0], teamName: fields[1], representative: fields[2] });
 							const r = result.registration;
-							const lines = [`✅ Pendaftaran tersimpan di website.`, `Tim: *${r.teamName}*`, `Jadwal: *${r.scheduleCode}* — ${r.slotDate} ${r.slotTime} WIB`, `Biaya: Rp${Number(r.fee).toLocaleString('id-ID')}`, `Kode: *${r.code}*`, `Status bayar: *${r.status}*`, `Batas pembayaran: ${result.holdMinutes} menit`, '', `Setelah transfer, kirim foto bukti dengan caption: *.buktiweb ${r.code}*`, 'Kuota dan status pembayaran dicatat di website.'];
+							const lines = [`✅ Pendaftaran tersimpan di website.`, `Tim: *${r.teamName}*`, `Jadwal: *${r.scheduleCode}* — ${r.slotDate} ${r.slotTime} WIB`, `Biaya: Rp${Number(r.fee).toLocaleString('id-ID')}`, `Kode: *${r.code}*`, `Status bayar: *${r.status}*`, `Slot tidak ditahan sebelum pembayaran; bayar segera agar tidak kalah kuota.`, '', `Setelah transfer, kirim foto bukti dengan caption: *.buktiweb ${r.code}*`, 'Kuota dan status pembayaran dicatat di website.'];
 							if (result.merchantName) lines.splice(4, 0, `Merchant: ${result.merchantName}`);
 							if (result.qrisImage) {
 								const match = /^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/.exec(result.qrisImage);

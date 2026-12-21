@@ -88,10 +88,19 @@ app.post('/api/web/registration', express.json({ limit: '32kb' }), async (req, r
   if (!verifyWebSlotToken(req)) return res.status(401).json({ error: 'Unauthorized' });
   if (!global.naze || !global.db) return res.status(503).json({ error: 'Bot WhatsApp belum siap' });
   try {
+    console.info('[web-registration] masuk', {
+      registrationId: req.body?.registrationId,
+      scheduleId: req.body?.scheduleId,
+      gameMode: req.body?.gameMode,
+      paymentStatus: req.body?.paymentStatus,
+      registrationStatus: req.body?.registrationStatus,
+    });
     const result = await handleWebRegistration(global.naze, req.body);
+    console.info('[web-registration] selesai', { registrationId: req.body?.registrationId, result });
     res.status(200).json(result);
   } catch (error) {
     const status = Number(error?.status) || 400;
+    console.error('[web-registration] gagal', { registrationId: req.body?.registrationId, status, error: error?.stack || error });
     res.status(status).json({ error: error?.message || 'Gagal memproses pendaftaran' });
   }
 });

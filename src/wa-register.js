@@ -173,10 +173,9 @@ export async function chooseSchedule(naze, m, prefix, arg) {
 			`Jadwal terpilih: *${schedule.code}* (${schedule.gameMode})`,
 			`${schedule.slotDate} ${schedule.slotTime} WIB · ${rupiah(schedule.fee)} · sisa ${schedule.remaining}/${schedule.maxSlots}`,
 			'',
-                'Sekarang kirim *nama tim* dan *nick perwakilan* dalam satu pesan, dipisah tanda |.',
-                '',
-                'Contoh:',
-                'RRQ Hoshi | Budi07',
+			...(schedule.gameMode === 'CS'
+				? ['Sekarang kirim *nama tim* saja.', '', 'Contoh:', 'RRQ Hoshi']
+				: ['Sekarang kirim *nama tim* dan *nick perwakilan* dalam satu pesan, dipisah tanda |', '', 'Contoh:', 'RRQ Hoshi | Budi07']),
 		].join('\n'),
 		footer: 'Batas waktu 10 menit',
 		buttons: [quick('Batal', `${prefix}regbatal`)],
@@ -192,18 +191,30 @@ export function cancelRegistration(m) {
 export async function handleRegistrationText(naze, m, body, prefix, isCmd) {
 	const phone = phoneOf(m);
 	const flow = getFlow(phone, 'team');
-	if (!flow || isCmd || !body || m.type === 'imageMessage') return false;
+	if (!flow || !body || m.type === 'imageMessage') return false;
+	// `|` dipakai sebagai pemisah data BR dan juga terdaftar sebagai karakter
+	// prefix di beberapa konfigurasi bot. Jangan buang input valid hanya karena
+	// parser utama menandainya sebagai command.
+	if (isCmd && flow.mode !== 'BR' && !body.includes('|')) return false;
 	const clean = (v) => v.replace(/[=]/g, ' ').replace(/\s+/g, ' ').trim();
 	let teamName;
 	let representative;
-        {
-            const fields = body.split(/[|\n]/).map((v) => clean(v)).filter(Boolean);
-            if (fields.length !== 2 || fields[0].length < 3 || fields[0].length > 30 || fields[1].length < 2 || fields[1].length > 20) {
-                await m.reply('Format belum sesuai. Kirim: *NAMA TIM | NICK PERWAKILAN*\n(nama tim 3–30 karakter, nick 2–20 karakter)\nContoh: RRQ Hoshi | Budi07');
-                return true;
-            }
-            [teamName, representative] = fields;
+	if (flow.mode === 'CS') {
+		teamName = clean(body.split('\n')[0].split('|')[0]);
+		representative = teamName.slice(0, 20);
+		if (teamName.length < 3 || teamName.length > 30) {
+			await m.reply('Format belum sesuai. Kirim *NAMA TIM* saja (3–30 karakter).\nContoh: RRQ Hoshi');
+			return true;
+		}
+	} else {
+		const fields = body.split(/[|\n]/).map((v) => clean(v)).filter(Boolean);
+		if (fields.length !== 2 || fields[0].length < 3 || fields[0].length > 30 || fields[1].length < 2 || fields[1].length > 20) {
+			await m.reply('Format belum sesuai. Kirim: *NAMA TIM | NICK PERWAKILAN*\n(nama tim 3–30 karakter, nick 2–20 karakter)\nContoh: RRQ Hoshi | Budi07');
+				return true;
+		}
+		[teamName, representative] = fields;
 	}
+	console.info(`[wa-register] input diterima mode=${flow.mode} schedule=${flow.scheduleId}`);
 	try {
 		const result = await registerWebsiteSlot({ phone, userName: m.pushName || 'WhatsApp', scheduleId: flow.scheduleId, teamName, representative });
 		const r = result.registration;
@@ -226,7 +237,8 @@ export async function handleRegistrationText(naze, m, body, prefix, isCmd) {
 		buttons.push(quick('Cek status', `${prefix}statusweb`));
 		await naze.sendListMsg(m.chat, { title: 'PEMBAYARAN', text: lines.join('\n'), footer: 'Kode: ' + r.code, buttons }, messageOptions(m));
 	} catch (error) {
-            await m.reply(`❌ ${error.message}\n\nFlow masih aktif. Perbaiki data atau ketik *batal* untuk membatalkan, lalu kirim ulang.`);
+		console.error(`[wa-register] register gagal schedule=${flow.scheduleId}:`, error?.stack || error);
+		await m.reply(`❌ ${error.message}\n\nFlow masih aktif. Perbaiki data atau ketik *batal* untuk membatalkan, lalu kirim ulang.`);
 	}
 	return true;
 }

@@ -43,7 +43,15 @@ export async function startRegistration(naze, m, prefix) {
 	}, { quoted: m });
 }
 
-export async function showSchedules(naze, m, prefix, modeArg, pageArg) {
+const FORMAT_RE = /\b([1-4])\s*v(?:s)?\s*([1-4])\b/i;
+const formatOf = (s) => { const f = FORMAT_RE.exec(`${s.code || ''}`); return f ? `${f[1]}v${f[2]}` : ''; };
+const CS_FORMATS = ['1v1', '2v2', '3v3', '4v4'];
+
+export async function showSchedules(naze, m, prefix, modeArg, arg2, arg3) {
+	// BR: .regmode BR [halaman]   CS: .regmode CS [1v1|2v2|3v3|4v4|lain] [halaman]
+	const isCsFormat = (v) => /^([1-4]v[1-4]|lain)$/i.test(String(v || ''));
+	const csFormat = String(modeArg || '').toUpperCase() === 'CS' && isCsFormat(arg2) ? String(arg2).toLowerCase() : '';
+	const pageArg = csFormat ? arg3 : arg2;
 	const mode = String(modeArg || '').toUpperCase();
 	if (!['BR', 'CS'].includes(mode)) return startRegistration(naze, m, prefix);
 	let data;
@@ -53,12 +61,38 @@ export async function showSchedules(naze, m, prefix, modeArg, pageArg) {
 		return m.reply(`❌ Jadwal belum bisa dimuat: ${error.message}\nCoba lagi sebentar lagi atau daftar lewat https://warungft.my.id/daftar`);
 	}
 	// Sama dengan halaman Daftar Slot: yang terbuka tampil dulu, lalu yang tutup/penuh lengkap dengan alasannya
-	const all = (data.schedules || []).filter((s) => s.gameMode === mode);
+	const modeAll = (data.schedules || []).filter((s) => s.gameMode === mode);
+	if (mode === 'CS' && !csFormat) {
+		// Pilih format dulu: 1v1 / 2v2 / 3v3 / 4v4 (tiap format punya jam buka sendiri di website)
+		const count = (f) => modeAll.filter((s) => formatOf(s) === f);
+		const others = modeAll.filter((s) => !CS_FORMATS.includes(formatOf(s)));
+		const options = CS_FORMATS.map((f) => ({ f, list: count(f) })).filter((o) => o.list.length > 0 || true);
+		const rows = options.map(({ f, list }) => ({
+			header: f,
+			title: `Clash Squad ${f}`.slice(0, 24),
+			description: (list.length ? `${list.filter(isOpen).length} sesi terbuka dari ${list.length}` : 'Belum ada sesi').slice(0, 72),
+			id: `${prefix}regmode CS ${f}`,
+		}));
+		if (others.length) rows.push({ header: '•', title: 'CS lainnya', description: `${others.filter(isOpen).length} sesi terbuka dari ${others.length}`, id: `${prefix}regmode CS lain` });
+		return naze.sendListMsg(m.chat, {
+			title: 'DAFTAR CS (CLASH SQUAD)',
+			subtitle: 'Pilih format',
+			text: `Pilih format Clash Squad yang ingin kamu ikuti:\n\n${options.map(({ f, list }) => `• *${f}* — ${list.length ? `${list.filter(isOpen).length} sesi terbuka` : 'belum ada sesi'}`).join('\n')}\n\nKalau tombol tidak muncul, ketik *${prefix}regmode CS 2v2*.`,
+			footer: 'WarungFT · Pendaftaran',
+			buttons: [
+				{ name: 'single_select', buttonParamsJson: { title: 'Pilih format', sections: [{ title: 'Format CS', rows }] } },
+				quick('⬅️ Kembali', `${prefix}daftar`),
+			],
+		}, { quoted: m });
+	}
+	const all = mode === 'CS' ? modeAll.filter((s) => (csFormat === 'lain' ? !CS_FORMATS.includes(formatOf(s)) : formatOf(s) === csFormat)) : modeAll;
+	const modeLabel = mode === 'CS' ? `CS ${csFormat === 'lain' ? '' : csFormat}`.trim() : mode;
+	const modeCmd = mode === 'CS' ? `${mode} ${csFormat}` : mode;
 	const ordered = [...all.filter(isOpen), ...all.filter((s) => !isOpen(s))];
 	if (!ordered.length) {
 		return naze.sendListMsg(m.chat, {
-			title: `JADWAL ${mode}`,
-			text: `Belum ada jadwal ${mode} di website.\nPantau jadwal terbaru di website.`,
+			title: `JADWAL ${modeLabel}`,
+			text: `Belum ada jadwal ${modeLabel} di website.\nPantau jadwal terbaru di website.`,
 			footer: 'WarungFT · Pendaftaran',
 			buttons: [
 				quick(mode === 'BR' ? 'Lihat jadwal CS' : 'Lihat jadwal BR', `${prefix}regmode ${mode === 'BR' ? 'CS' : 'BR'}`),
@@ -80,19 +114,19 @@ export async function showSchedules(naze, m, prefix, modeArg, pageArg) {
 			: `TUTUP · ${closedNote(s)}`).slice(0, 72),
 		id: `${prefix}regjadwal ${s.id}`,
 	}));
-	if (page > 1) rows.push({ header: '⬅️', title: `Halaman ${page - 1}`, description: `Lihat jadwal sebelumnya (${pages} halaman)`, id: `${prefix}regmode ${mode} ${page - 1}` });
-	if (page < pages) rows.push({ header: '➡️', title: `Halaman ${page + 1}`, description: `Lihat jadwal berikutnya (${pages} halaman)`, id: `${prefix}regmode ${mode} ${page + 1}` });
+	if (page > 1) rows.push({ header: '⬅️', title: `Halaman ${page - 1}`, description: `Lihat jadwal sebelumnya (${pages} halaman)`, id: `${prefix}regmode ${modeCmd} ${page - 1}` });
+	if (page < pages) rows.push({ header: '➡️', title: `Halaman ${page + 1}`, description: `Lihat jadwal berikutnya (${pages} halaman)`, id: `${prefix}regmode ${modeCmd} ${page + 1}` });
 	const openCount = ordered.filter(isOpen).length;
 	await naze.sendListMsg(m.chat, {
-		title: `JADWAL ${mode}`,
+		title: `JADWAL ${modeLabel}`,
 		subtitle: 'Sesuai jadwal di website',
-		text: `Pilih jadwal ${mode} yang kamu mau (${openCount} terbuka dari ${ordered.length} jadwal${pages > 1 ? `, halaman ${page}/${pages}` : ''}):\n\n${shown.map((s, i) => isOpen(s)
+		text: `Pilih jadwal ${modeLabel} yang kamu mau (${openCount} terbuka dari ${ordered.length} jadwal${pages > 1 ? `, halaman ${page}/${pages}` : ''}):\n\n${shown.map((s, i) => isOpen(s)
 			? `${start + i + 1}. 🟢 *${s.code}* — ${s.slotDate} ${s.slotTime} WIB\n   Sisa ${s.remaining}/${s.maxSlots} · ${rupiah(s.fee)}`
-			: `${start + i + 1}. 🔒 *${s.code}* — ${s.slotDate} ${s.slotTime} WIB\n   TUTUP: ${closedNote(s)}`).join('\n')}${pages > 1 ? `\n\n_Halaman lain: ketik *${prefix}regmode ${mode} 2* dst._` : ''}\n\nKalau tombol tidak muncul, ketik *${prefix}regjadwal NOMOR* (contoh: ${prefix}regjadwal ${start + 1}).`,
+			: `${start + i + 1}. 🔒 *${s.code}* — ${s.slotDate} ${s.slotTime} WIB\n   TUTUP: ${closedNote(s)}`).join('\n')}${pages > 1 ? `\n\n_Halaman lain: ketik *${prefix}regmode ${modeCmd} 2* dst._` : ''}\n\nKalau tombol tidak muncul, ketik *${prefix}regjadwal NOMOR* (contoh: ${prefix}regjadwal ${start + 1}).`,
 		footer: 'WarungFT · Pendaftaran',
 		buttons: [
-			{ name: 'single_select', buttonParamsJson: { title: 'Pilih jadwal', sections: [{ title: `Jadwal ${mode}`, rows }] } },
-			quick('⬅️ Kembali', `${prefix}daftar`),
+			{ name: 'single_select', buttonParamsJson: { title: 'Pilih jadwal', sections: [{ title: `Jadwal ${modeLabel}`, rows }] } },
+			quick('⬅️ Kembali', mode === 'CS' ? `${prefix}regmode CS` : `${prefix}daftar`),
 		],
 	}, { quoted: m });
 }

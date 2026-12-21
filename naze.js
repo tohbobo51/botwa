@@ -1558,7 +1558,7 @@ if (_wasAdded) {
 
 					case 'regmode': {
 						if (m.isGroup) return;
-						return showSchedules(naze, m, prefix, args[0], args[1]);
+						return showSchedules(naze, m, prefix, args[0], args[1], args[2]);
 					}
 					break
 
@@ -1634,22 +1634,40 @@ if (_wasAdded) {
 					if (!m.isGroup) return m.reply('Jalankan perintah ini di dalam grup sesi yang akan dipakai.');
 					if (!m.isBotAdmin) return m.reply('Jadikan bot admin grup terlebih dahulu agar dapat menutup dan membuka grup sesi.');
 					let websiteSchedules = [];
-					if (!String(args[0] || '').trim() || /^hal$/i.test(String(args[0] || ''))) try { websiteSchedules = (await listWebsiteSchedules(undefined, { all: true })).schedules || []; } catch (error) { return m.reply(`❌ Jadwal website belum bisa dimuat: ${error.message}`); }
-					const _wsPage = /^hal$/i.test(String(args[0] || '')) ? Math.max(1, parseInt(args[1], 10) || 1) : 1;
-					const scheduleId = /^hal$/i.test(String(args[0] || '')) ? '' : String(args[0] || '').trim();
+					if (!String(args[0] || '').trim() || /^hal$/i.test(String(args[0] || '')) || ['BR', 'CS'].includes(String(args[0] || '').toUpperCase())) try { websiteSchedules = (await listWebsiteSchedules(undefined, { all: true })).schedules || []; } catch (error) { return m.reply(`❌ Jadwal website belum bisa dimuat: ${error.message}`); }
+					const _isHal = /^hal$/i.test(String(args[0] || ''));
+					const _wsPage = _isHal ? Math.max(1, parseInt(args[1], 10) || 1) : 1;
+					const _wsModeRaw = String(_isHal ? args[2] : args[0] || '').toUpperCase();
+					const _wsMode = ['BR', 'CS'].includes(_wsModeRaw) ? _wsModeRaw : '';
+					const _wsFmtRaw = String(_isHal ? args[3] : args[1] || '').toLowerCase();
+					const _wsFmt = _wsMode === 'CS' && /^[1-4]v[1-4]$/.test(_wsFmtRaw) ? _wsFmtRaw : '';
+					const scheduleId = _isHal || _wsMode ? '' : String(args[0] || '').trim();
+					if (!scheduleId && !_wsMode) {
+						// Dua jalur terpisah: BR dan CS
+						return naze.sendListMsg(m.chat, {
+							title: 'HUBUNGKAN GRUP KE JADWAL',
+							text: 'Pilih jenis grup yang mau dihubungkan:\n\n• *BR* — Battle Royal\n• *CS* — Clash Squad (per format 1v1/2v2/3v3/4v4)\n\nSesi C2 dan seterusnya yang belum punya grup dibuat otomatis oleh bot saat ada yang mendaftar (owner jadi admin).',
+							footer: 'Jalankan di dalam grup yang mau dipakai',
+							buttons: [
+								{ name: 'quick_reply', buttonParamsJson: { display_text: '🔗 Hubungkan grup BR', id: `${prefix}webslot BR` } },
+								{ name: 'quick_reply', buttonParamsJson: { display_text: '🔗 Hubungkan grup CS', id: `${prefix}webslot CS` } },
+							],
+						}, { quoted: m });
+					}
 					if (!scheduleId) {
 						// Tanpa argumen: tampilkan jadwal dari website sebagai tombol pilihan.
-						if (!websiteSchedules.length) return m.reply('Belum ada jadwal terbuka di website. Buat jadwal dulu di panel admin web.');
+						websiteSchedules = websiteSchedules.filter((s) => (!_wsMode || s.gameMode === _wsMode) && (!_wsFmt || new RegExp(`\\b${_wsFmt[0]}\\s*v(?:s)?\\s*${_wsFmt[2]}\\b`, 'i').test(String(s.code || ''))));
+						if (!websiteSchedules.length) return m.reply(`Belum ada jadwal ${_wsMode || ''} ${_wsFmt} di website. Buat siklus dulu di panel admin web.`.replace(/\s+/g, ' '));
 						const _wsPages = Math.max(1, Math.ceil(websiteSchedules.length / 8));
 						const _wsP = Math.min(_wsPages, _wsPage);
 						const _wsFrom = (_wsP - 1) * 8;
 						const _wsShown = websiteSchedules.slice(_wsFrom, _wsFrom + 8);
 						const _rows = _wsShown.map((s) => ({ title: `${s.gameMode} · ${s.code} ${s.slotDate} ${s.slotTime}`.slice(0, 24), description: (s.open === false ? `TUTUP · ${s.closedReason || 'ditutup'} · kapasitas ${s.maxSlots}` : `Kapasitas ${s.maxSlots} tim · sisa ${s.remaining}`).slice(0, 72), id: `${prefix}webslot ${s.id}` }));
-						if (_wsP > 1) _rows.push({ title: `⬅️ Halaman ${_wsP - 1}`, description: `Jadwal sebelumnya (${_wsPages} halaman)`, id: `${prefix}webslot hal ${_wsP - 1}` });
-						if (_wsP < _wsPages) _rows.push({ title: `➡️ Halaman ${_wsP + 1}`, description: `Jadwal berikutnya (${_wsPages} halaman)`, id: `${prefix}webslot hal ${_wsP + 1}` });
+						if (_wsP > 1) _rows.push({ title: `⬅️ Halaman ${_wsP - 1}`, description: `Jadwal sebelumnya (${_wsPages} halaman)`, id: `${prefix}webslot hal ${_wsP - 1} ${_wsMode} ${_wsFmt}`.trim() });
+						if (_wsP < _wsPages) _rows.push({ title: `➡️ Halaman ${_wsP + 1}`, description: `Jadwal berikutnya (${_wsPages} halaman)`, id: `${prefix}webslot hal ${_wsP + 1} ${_wsMode} ${_wsFmt}`.trim() });
 						return naze.sendListMsg(m.chat, {
-							title: 'HUBUNGKAN GRUP KE JADWAL',
-							text: `Pilih jadwal dari website untuk grup ini (${websiteSchedules.length} jadwal${_wsPages > 1 ? `, halaman ${_wsP}/${_wsPages}` : ''}). Mode (BR/CS) dan kapasitas ikut jadwal di website.\n\n` + _wsShown.map((s, i) => `${_wsFrom + i + 1}. ${s.gameMode} · *${s.code}* ${s.slotDate} ${s.slotTime} (kapasitas ${s.maxSlots})${s.open === false ? ` — TUTUP: ${s.closedReason || 'ditutup'}` : ''}`).join('\n') + (_wsPages > 1 ? `\n\n_Halaman lain: ketik *${prefix}webslot hal 2* dst._` : ''),
+							title: `HUBUNGKAN GRUP ${_wsMode}`,
+							text: `Pilih jadwal ${_wsMode} dari website untuk grup ini (${websiteSchedules.length} jadwal${_wsPages > 1 ? `, halaman ${_wsP}/${_wsPages}` : ''}). Mode (BR/CS) dan kapasitas ikut jadwal di website.\n\n` + _wsShown.map((s, i) => `${_wsFrom + i + 1}. ${s.gameMode} · *${s.code}* ${s.slotDate} ${s.slotTime} (kapasitas ${s.maxSlots})${s.open === false ? ` — TUTUP: ${s.closedReason || 'ditutup'}` : ''}`).join('\n') + (_wsPages > 1 ? `\n\n_Halaman lain: ketik *${prefix}webslot hal 2 ${_wsMode}* dst._` : ''),
 							footer: 'Grup akan ditutup sampai sesi penuh',
 							buttons: [{ name: 'single_select', buttonParamsJson: { title: 'Pilih jadwal', sections: [{ title: 'Jadwal website', rows: _rows }] } }],
 						}, { quoted: m });

@@ -45,7 +45,7 @@ import { createQrisOrder, isMidtransConfigured, verifyMidtransNotification, amou
 import { createIpaymuPayment, isIpaymuConfigured } from './src/ipaymu.js';
 import { linkWebSession, setWebMonitor, startBrTimer, unlinkWebSession } from './src/web-slots.js';
 import { getWebsiteSchedule, listWebsiteSchedules, registerWebsiteSlot, submitWebsiteProof } from './src/website-slots-client.js';
-import { startRegistration, showSchedules, chooseSchedule, cancelRegistration, handleRegistrationText, handleProofImage } from './src/wa-register.js';
+import { hasActiveRegistrationFlow, startRegistration, showSchedules, chooseSchedule, cancelRegistration, handleRegistrationText, handleProofImage } from './src/wa-register.js';
 import { buildMainMenu, buildParticipantGuide, buildOwnerGuide, buildPaymentInfo } from './src/guide-menus.js';
 
 // Pembayaran: hanya iPaymu. Midtrans dan mode manual dinonaktifkan.
@@ -461,7 +461,7 @@ const naze = async (naze, m, msg, store) => {
 				return m.reply('「 ❗ 」Beri Jeda 5 Detik Per Command Kak')
 			}
 			
-			if (command && set.didyoumean) {
+			if (command && set.didyoumean && !hasActiveRegistrationFlow(m)) {
 				let _b = ''
 				let _s = 0
 				for (const c of cases) {

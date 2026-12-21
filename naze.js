@@ -1652,7 +1652,7 @@ if (_wasAdded) {
 							if (!schedule) return m.reply(`❌ ID jadwal *${scheduleId}* tidak ditemukan di website. Ketik *${prefix}webslot* tanpa tambahan untuk memilih dari daftar.`);
 							const _wantMode = String(args[1] || '').toUpperCase();
 							if (_wantMode && schedule.gameMode !== _wantMode) return m.reply(`❌ Mode tidak cocok: jadwal website *${schedule.gameMode}*, perintah memakai *${_wantMode}*. Tidak ada perubahan tautan.`);
-							const _linked = linkWebSession({ scheduleId, cycleId: schedule.cycleId || null, day: schedule.slotDate, gameMode: schedule.gameMode, capacity: schedule.maxSlots, groupJid: m.chat, label: `${schedule.code} ${schedule.slotDate} ${schedule.slotTime}` });
+							const _linked = linkWebSession({ scheduleId, cycleId: schedule.cycleId || null, slotTime: schedule.slotTime, day: schedule.slotDate, gameMode: schedule.gameMode, capacity: schedule.maxSlots, groupJid: m.chat, label: `${schedule.code} ${schedule.slotDate} ${schedule.slotTime}` });
 							if (_linked.alreadyLinked) return m.reply(`ℹ️ Grup ini sudah tertaut ke siklus *${schedule.code}* (${schedule.gameMode}). Tidak ada perubahan; tautan berlaku otomatis setiap hari.`);
 							await naze.groupSettingUpdate(m.chat, 'announcement');
 							if (typeof global.persistBotData === 'function') await global.persistBotData();

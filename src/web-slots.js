@@ -1,4 +1,9 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+
+// Cadangan terpisah dari database.json: ID grup sesi tetap tersimpan walau database bot direset/rusak
+const BACKUP_FILE = path.join(process.cwd(), 'database', 'web-slot-sessions.backup.json');
 
 const OPEN_DELAY_MS = 40 * 60 * 1000;
 const CAPACITY = { BR: 12, CS: 4 };
@@ -10,7 +15,18 @@ function sessions() {
   if (!global.db) throw new Error('Database bot belum siap.');
   if (!global.db.game) global.db.game = {};
   if (!global.db.game.webSlotSessions) global.db.game.webSlotSessions = {};
-  return global.db.game.webSlotSessions;
+  const all = global.db.game.webSlotSessions;
+  if (Object.keys(all).length === 0 && !global.__webSlotRestored) {
+    global.__webSlotRestored = true;
+    try {
+      const saved = JSON.parse(fs.readFileSync(BACKUP_FILE, 'utf8'));
+      if (saved && typeof saved === 'object' && Object.keys(saved).length) {
+        Object.assign(all, saved);
+        console.log(`[web-slots] ${Object.keys(saved).length} grup sesi dipulihkan dari cadangan.`);
+      }
+    } catch { /* belum ada cadangan */ }
+  }
+  return all;
 }
 
 function normalizeJid(number) {
@@ -30,6 +46,95 @@ function shuffled(items) {
 
 async function persist() {
   if (typeof global.persistBotData === 'function') await global.persistBotData();
+  try {
+    const all = global.db?.game?.webSlotSessions;
+    if (all && Object.keys(all).length) {
+      fs.mkdirSync(path.dirname(BACKUP_FILE), { recursive: true });
+      fs.writeFileSync(BACKUP_FILE, JSON.stringify(all, null, 2));
+    }
+  } catch (error) {
+    console.warn('[web-slots] gagal menulis cadangan grup sesi:', error?.message || error);
+  }
+}
+
+/** Kunci sesi: satu grup per siklus + jam main (siklus punya banyak sesi per hari) */
+function cycleSessionKey(cycleId, slotTime) {
+  return cycleId && slotTime ? `${cycleId}@${slotTime}` : '';
+}
+
+/** Cari sesi tertaut; sesi lama (kunci = cycleId saja) otomatis dipindah ke kunci baru bila jam mainnya cocok */
+function resolveSessionKey(all, payload) {
+  const cycleId = String(payload?.cycleId || '').trim();
+  const slotTime = String(payload?.slotTime || '').trim();
+  const scheduleId = String(payload?.scheduleId || '').trim();
+  const k = cycleSessionKey(cycleId, slotTime);
+  if (k && all[k]) return k;
+  if (k && all[cycleId]) {
+    const legacy = all[cycleId];
+    if (legacy.slotTime === slotTime || (!legacy.slotTime && String(legacy.scheduleLabel || '').includes(slotTime))) {
+      const oldTimer = timers.get(cycleId);
+      if (oldTimer) { clearTimeout(oldTimer); timers.delete(cycleId); }
+      all[k] = legacy;
+      delete all[cycleId];
+      legacy.scheduleId = k;
+      legacy.slotTime = slotTime;
+      return k;
+    }
+  }
+  if (all[scheduleId]) return scheduleId;
+  return '';
+}
+
+/**
+ * Sesi C2 dan seterusnya yang belum punya grup: bot membuat grup bernama sesi itu, menambahkan owner
+ * sebagai admin, menutup grup, lalu menautkannya. C1 tidak dibuat otomatis (dipasang manual lewat .webslot).
+ */
+async function autoCreateSessionGroup(client, all, payload) {
+  const cycleId = String(payload?.cycleId || '').trim();
+  const slotTime = String(payload?.slotTime || '').trim();
+  const code = String(payload?.scheduleCode || '').trim();
+  const match = /\bC(\d+)\b/i.exec(code);
+  if (!cycleId || !slotTime || !match || Number(match[1]) < 2) return '';
+  const key = cycleSessionKey(cycleId, slotTime);
+  const gameMode = String(payload.gameMode || '').toUpperCase();
+  const owners = Array.from(new Set((global.owner || []).map((n) => String(n).replace(/\D/g, '')).filter(Boolean))).map((n) => `${n}@s.whatsapp.net`);
+  const name = code.slice(0, 100);
+  let group;
+  try {
+    group = await client.groupCreate(name, owners);
+  } catch (error) {
+    console.warn('[web-slots] groupCreate dengan owner gagal, coba tanpa peserta:', error?.message || error);
+    group = await client.groupCreate(name, []);
+  }
+  const groupJid = group?.id;
+  if (!groupJid) throw Object.assign(new Error('Gagal membuat grup sesi otomatis.'), { status: 502 });
+  const notes = [];
+  if (owners.length) {
+    try {
+      await client.groupParticipantsUpdate(groupJid, owners, 'promote');
+    } catch (error) {
+      notes.push('owner belum bisa dijadikan admin otomatis');
+      try {
+        const invite = await client.groupInviteCode(groupJid);
+        for (const owner of owners) await client.sendMessage(owner, { text: `Grup sesi baru *${name}* sudah dibuat. Masuk lewat https://chat.whatsapp.com/${invite} lalu jadikan dirimu admin.` }).catch(() => {});
+      } catch { /* abaikan */ }
+    }
+  }
+  await client.groupSettingUpdate(groupJid, 'announcement').catch(() => {});
+  linkWebSession({
+    scheduleId: key,
+    cycleId,
+    slotTime,
+    day: payload.slotDate,
+    gameMode,
+    groupJid,
+    label: `${code} ${payload.slotDate} ${slotTime}`.trim(),
+    capacity: payload.scheduleCapacity,
+  });
+  await persist();
+  const monitor = global.db?.game?.[gameMode === 'BR' ? 'webMonitorBR' : 'webMonitorCS'];
+  if (monitor) await client.sendMessage(monitor, { text: `🆕 Grup sesi *${name}* dibuat otomatis dan ditautkan (${gameMode}).${notes.length ? ` Catatan: ${notes.join(', ')}.` : ' Owner sudah jadi admin.'}` }).catch(() => {});
+  return key;
 }
 
 async function openSession(client, scheduleId, session) {
@@ -188,9 +293,9 @@ async function processWebRegistration(client, payload) {
   if (!scheduleId || !registrationId || !['BR', 'CS'].includes(gameMode)) throw new Error('scheduleId, registrationId, atau gameMode tidak valid.');
   if (!payload?.whatsappNumber || !payload?.teamName || !payload?.representative) throw new Error('Data pendaftaran belum lengkap.');
   // Grup tertaut ke siklus harian (ID tetap) bila ada; jadwal lama tanpa siklus memakai ID jadwal
-  const cycleId = String(payload?.cycleId || '').trim();
-  const key = cycleId && all[cycleId] ? cycleId : scheduleId;
-  const session = all[key];
+  let key = resolveSessionKey(all, payload);
+  if (!key) key = await autoCreateSessionGroup(client, all, payload);
+  const session = key ? all[key] : null;
   if (!session) throw Object.assign(new Error('Grup sesi belum ditautkan oleh admin bot.'), { status: 409 });
   if (session.gameMode !== gameMode) throw Object.assign(new Error('Mode pendaftaran tidak cocok dengan grup sesi.'), { status: 409 });
   const day = String(payload?.slotDate || '').trim();
@@ -268,7 +373,7 @@ async function processWebRegistration(client, payload) {
 
 export async function handleWebRegistration(client, payload) {
   const cycleId = String(payload?.cycleId || '').trim();
-  const scheduleId = (cycleId && sessions()[cycleId] ? cycleId : String(payload?.scheduleId || '').trim());
+  const scheduleId = cycleSessionKey(cycleId, String(payload?.slotTime || '').trim()) || String(payload?.scheduleId || '').trim();
   const previous = sessionLocks.get(scheduleId) || Promise.resolve();
   let release;
   const current = new Promise((resolve) => { release = resolve; });
@@ -282,11 +387,11 @@ export async function handleWebRegistration(client, payload) {
   }
 }
 
-export function linkWebSession({ scheduleId, cycleId, day, gameMode, groupJid, label, capacity }) {
+export function linkWebSession({ scheduleId, cycleId, slotTime, day, gameMode, groupJid, label, capacity }) {
   const all = sessions();
   const mode = String(gameMode || '').toUpperCase();
   // Jadwal hasil siklus harian: tautkan ke ID siklus (tetap tiap hari), bukan ke jadwal hari ini
-  const key = String(cycleId || scheduleId || '').trim();
+  const key = String(cycleSessionKey(cycleId, slotTime) || cycleId || scheduleId || '').trim();
   if (!key || !CAPACITY[mode]) throw new Error('Format: .webslot [scheduleId] [BR|CS]');
   const existing = all[key];
   if (existing && existing.groupJid !== groupJid) throw new Error('Siklus/jadwal ini sudah tertaut ke grup WhatsApp lain. Periksa sesi yang sudah ada sebelum mengubah pemetaan.');
@@ -299,6 +404,7 @@ export function linkWebSession({ scheduleId, cycleId, day, gameMode, groupJid, l
   all[key] = {
     scheduleId: key,
     cycleId: cycleId ? String(cycleId) : null,
+    slotTime: slotTime ? String(slotTime) : null,
     day: day ? String(day) : null,
     gameMode: mode,
     groupJid,

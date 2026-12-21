@@ -4,6 +4,7 @@ import { listWebsiteSchedules, registerWebsiteSlot, submitWebsiteProof } from '.
 
 const FLOW_TTL_MS = 10 * 60 * 1000;
 const MAX_ROWS = 10; // batas baris satu daftar pilihan WhatsApp
+const PAGE_SIZE = 8; // jadwal per halaman; sisa 2 baris untuk tombol halaman sebelumnya/berikutnya
 const flows = new Map(); // nomor -> { step: 'team' | 'proof', ... }
 const lastLists = new Map(); // nomor -> { ids: string[], mode, at }
 
@@ -38,7 +39,7 @@ export async function startRegistration(naze, m, prefix) {
 	}, { quoted: m });
 }
 
-export async function showSchedules(naze, m, prefix, modeArg) {
+export async function showSchedules(naze, m, prefix, modeArg, pageArg) {
 	const mode = String(modeArg || '').toUpperCase();
 	if (!['BR', 'CS'].includes(mode)) return startRegistration(naze, m, prefix);
 	let data;
@@ -61,23 +62,29 @@ export async function showSchedules(naze, m, prefix, modeArg) {
 			],
 		}, { quoted: m });
 	}
-	const shown = ordered.slice(0, MAX_ROWS);
-	lastLists.set(phoneOf(m), { ids: shown.map((s) => s.id), mode, at: Date.now() });
+	// Semua jadwal tampil: dibagi per halaman karena WhatsApp membatasi 10 baris per daftar pilihan
+	const pages = Math.max(1, Math.ceil(ordered.length / PAGE_SIZE));
+	const page = Math.min(pages, Math.max(1, parseInt(pageArg, 10) || 1));
+	const start = (page - 1) * PAGE_SIZE;
+	const shown = ordered.slice(start, start + PAGE_SIZE);
+	lastLists.set(phoneOf(m), { ids: ordered.map((s) => s.id), mode, at: Date.now() });
 	const rows = shown.map((s, i) => ({
-		header: `${i + 1}`,
+		header: `${start + i + 1}`,
 		title: `${isOpen(s) ? '🟢' : '🔒'} ${s.slotTime} ${String(s.code).replace(s.slotTime, '').trim()} ${s.slotDate.slice(5)}`.slice(0, 24),
 		description: (isOpen(s)
 			? `Sisa ${s.remaining}/${s.maxSlots} slot · ${rupiah(s.fee)}`
 			: `TUTUP · ${closedNote(s)}`).slice(0, 72),
 		id: `${prefix}regjadwal ${s.id}`,
 	}));
+	if (page > 1) rows.push({ header: '⬅️', title: `Halaman ${page - 1}`, description: `Lihat jadwal sebelumnya (${pages} halaman)`, id: `${prefix}regmode ${mode} ${page - 1}` });
+	if (page < pages) rows.push({ header: '➡️', title: `Halaman ${page + 1}`, description: `Lihat jadwal berikutnya (${pages} halaman)`, id: `${prefix}regmode ${mode} ${page + 1}` });
 	const openCount = ordered.filter(isOpen).length;
 	await naze.sendListMsg(m.chat, {
 		title: `JADWAL ${mode}`,
 		subtitle: 'Sesuai jadwal di website',
-		text: `Pilih jadwal ${mode} yang kamu mau (${openCount} terbuka):\n\n${shown.map((s, i) => isOpen(s)
-			? `${i + 1}. 🟢 *${s.code}* — ${s.slotDate} ${s.slotTime} WIB\n   Sisa ${s.remaining}/${s.maxSlots} · ${rupiah(s.fee)}`
-			: `${i + 1}. 🔒 *${s.code}* — ${s.slotDate} ${s.slotTime} WIB\n   TUTUP: ${closedNote(s)}`).join('\n')}${ordered.length > shown.length ? `\n\n_Menampilkan ${shown.length} dari ${ordered.length} jadwal. Sisanya ada di website._` : ''}\n\nKalau tombol tidak muncul, ketik *${prefix}regjadwal NOMOR* (contoh: ${prefix}regjadwal 1).`,
+		text: `Pilih jadwal ${mode} yang kamu mau (${openCount} terbuka dari ${ordered.length} jadwal${pages > 1 ? `, halaman ${page}/${pages}` : ''}):\n\n${shown.map((s, i) => isOpen(s)
+			? `${start + i + 1}. 🟢 *${s.code}* — ${s.slotDate} ${s.slotTime} WIB\n   Sisa ${s.remaining}/${s.maxSlots} · ${rupiah(s.fee)}`
+			: `${start + i + 1}. 🔒 *${s.code}* — ${s.slotDate} ${s.slotTime} WIB\n   TUTUP: ${closedNote(s)}`).join('\n')}${pages > 1 ? `\n\n_Halaman lain: ketik *${prefix}regmode ${mode} 2* dst._` : ''}\n\nKalau tombol tidak muncul, ketik *${prefix}regjadwal NOMOR* (contoh: ${prefix}regjadwal ${start + 1}).`,
 		footer: 'WarungFT · Pendaftaran',
 		buttons: [
 			{ name: 'single_select', buttonParamsJson: { title: 'Pilih jadwal', sections: [{ title: `Jadwal ${mode}`, rows }] } },
@@ -89,7 +96,7 @@ export async function showSchedules(naze, m, prefix, modeArg) {
 export async function chooseSchedule(naze, m, prefix, arg) {
 	const phone = phoneOf(m);
 	let scheduleId = String(arg || '').trim();
-	if (/^\d{1,2}$/.test(scheduleId)) {
+	if (/^\d{1,3}$/.test(scheduleId)) {
 		const list = lastLists.get(phone);
 		scheduleId = list && Date.now() - list.at < FLOW_TTL_MS ? list.ids[Number(scheduleId) - 1] : '';
 		if (!scheduleId) return m.reply(`Daftar jadwal sudah kedaluwarsa. Ketik *daftar* untuk mulai lagi.`);

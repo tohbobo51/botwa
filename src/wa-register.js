@@ -115,7 +115,7 @@ export async function showSchedules(naze, m, prefix, modeArg, arg2, arg3) {
 	lastLists.set(phoneOf(m), { ids: ordered.map((s) => s.id), mode, at: Date.now() });
 	const rows = shown.map((s, i) => ({
 		header: `${start + i + 1}`,
-		title: `${isOpen(s) ? '🟢' : '🔒'} ${s.slotTime} ${String(s.code).replace(s.slotTime, '').trim()} ${s.slotDate.slice(5)}`.slice(0, 24),
+		title: `${isOpen(s) ? '🟢' : '🔒'} ${s.gameMode === 'CS' ? s.code : `${s.slotTime} ${String(s.code).replace(s.slotTime, '').trim()}`} ${s.slotDate.slice(5)}`.slice(0, 24),
 		description: (isOpen(s)
 			? `Sisa ${s.remaining}/${s.maxSlots} slot · ${rupiah(s.fee)}`
 			: `TUTUP · ${closedNote(s)}`).slice(0, 72),
@@ -128,8 +128,8 @@ export async function showSchedules(naze, m, prefix, modeArg, arg2, arg3) {
 		title: `JADWAL ${modeLabel}`,
 		subtitle: 'Sesuai jadwal di website',
 		text: `Pilih jadwal ${modeLabel} yang kamu mau (${openCount} terbuka dari ${ordered.length} jadwal${pages > 1 ? `, halaman ${page}/${pages}` : ''}):\n\n${shown.map((s, i) => isOpen(s)
-			? `${start + i + 1}. 🟢 *${s.code}* — ${s.slotDate} ${s.slotTime} WIB\n   Sisa ${s.remaining}/${s.maxSlots} · ${rupiah(s.fee)}`
-			: `${start + i + 1}. 🔒 *${s.code}* — ${s.slotDate} ${s.slotTime} WIB\n   TUTUP: ${closedNote(s)}`).join('\n')}${pages > 1 ? `\n\n_Halaman lain: ketik *${prefix}regmode ${modeCmd} 2* dst._` : ''}\n\nKalau tombol tidak muncul, ketik *${prefix}regjadwal NOMOR* (contoh: ${prefix}regjadwal ${start + 1}).`,
+			? `${start + i + 1}. 🟢 *${s.code}* — ${s.slotDate}${s.gameMode === 'CS' ? '' : ` ${s.slotTime} WIB`}\n   Sisa ${s.remaining}/${s.maxSlots} · ${rupiah(s.fee)}`
+			: `${start + i + 1}. 🔒 *${s.code}* — ${s.slotDate}${s.gameMode === 'CS' ? '' : ` ${s.slotTime} WIB`}\n   TUTUP: ${closedNote(s)}`).join('\n')}${pages > 1 ? `\n\n_Halaman lain: ketik *${prefix}regmode ${modeCmd} 2* dst._` : ''}\n\nKalau tombol tidak muncul, ketik *${prefix}regjadwal NOMOR* (contoh: ${prefix}regjadwal ${start + 1}).`,
 		footer: 'WarungFT · Pendaftaran',
 		buttons: [
 			{ name: 'single_select', buttonParamsJson: { title: 'Pilih jadwal', sections: [{ title: `Jadwal ${modeLabel}`, rows }] } },
@@ -171,7 +171,7 @@ export async function chooseSchedule(naze, m, prefix, arg) {
 		title: 'DATA TIM',
 		text: [
 			`Jadwal terpilih: *${schedule.code}* (${schedule.gameMode})`,
-			`${schedule.slotDate} ${schedule.slotTime} WIB · ${rupiah(schedule.fee)} · sisa ${schedule.remaining}/${schedule.maxSlots}`,
+			`${schedule.slotDate}${schedule.gameMode === 'CS' ? '' : ` ${schedule.slotTime} WIB`} · ${rupiah(schedule.fee)} · sisa ${schedule.remaining}/${schedule.maxSlots}`,
 			'',
 			...(schedule.gameMode === 'CS'
 				? ['Sekarang kirim *nama tim* saja.', '', 'Contoh:', 'RRQ Hoshi']
@@ -223,7 +223,7 @@ export async function handleRegistrationText(naze, m, body, prefix, isCmd) {
 		const lines = [
 			'✅ *Pendaftaran tersimpan*',
 			flow.mode === 'CS' ? `Tim: *${r.teamName}*` : `Tim: *${r.teamName}* (${r.representative})`,
-			`Jadwal: *${r.scheduleCode}* — ${r.slotDate} ${r.slotTime} WIB`,
+			`Jadwal: *${r.scheduleCode}* — ${r.slotDate}${r.gameMode === 'CS' ? '' : ` ${r.slotTime} WIB`}`,
 			`Biaya: *${rupiah(r.fee)}*`,
 			`Kode pendaftaran: *${r.code}*`,
 			'',

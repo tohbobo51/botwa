@@ -67,6 +67,9 @@ function resolveSessionKey(all, payload) {
   const cycleId = String(payload?.cycleId || '').trim();
   const slotTime = String(payload?.slotTime || '').trim();
   const scheduleId = String(payload?.scheduleId || '').trim();
+  const gameMode = String(payload?.gameMode || '').toUpperCase();
+  // CS memakai satu slotTime teknis 00:00 untuk semua batch; gunakan scheduleId.
+  if (gameMode === 'CS' && scheduleId && all[scheduleId]) return scheduleId;
   const k = cycleSessionKey(cycleId, slotTime);
   if (k && all[k]) return k;
   if (k && all[cycleId]) {
@@ -86,19 +89,21 @@ function resolveSessionKey(all, payload) {
 }
 
 /**
- * Sesi C2 dan seterusnya yang belum punya grup: bot membuat grup bernama sesi itu, menambahkan owner
- * sebagai admin, menutup grup, lalu menautkannya. C1 tidak dibuat otomatis (dipasang manual lewat .webslot).
+ * Setiap batch CS (C1, C2, dst.) yang belum punya grup dibuat otomatis oleh bot,
+ * lalu owner ditambahkan sebagai admin dan grup ditutup sampai sesi dimulai.
  */
 async function autoCreateSessionGroup(client, all, payload) {
   const cycleId = String(payload?.cycleId || '').trim();
   const slotTime = String(payload?.slotTime || '').trim();
   const code = String(payload?.scheduleCode || '').trim();
   const match = /\bC(\d+)\b/i.exec(code);
-  if (!cycleId || !slotTime || !match || Number(match[1]) < 2) return '';
-  const key = cycleSessionKey(cycleId, slotTime);
   const gameMode = String(payload.gameMode || '').toUpperCase();
+  const key = gameMode === 'CS' ? String(payload?.scheduleId || '').trim() : cycleSessionKey(cycleId, slotTime);
+  if (!cycleId || (gameMode === 'BR' && (!slotTime || !match || Number(match[1]) < 2)) || (gameMode === 'CS' && (!key || !match))) return '';
   const owners = Array.from(new Set((global.owner || []).map((n) => String(n).replace(/\D/g, '')).filter(Boolean))).map((n) => `${n}@s.whatsapp.net`);
-  const name = code.slice(0, 100);
+  const format = /\b([1-4]v[1-4])\b/i.exec(code)?.[1] || '';
+  const batch = match ? `C${match[1]}` : code;
+  const name = gameMode === 'CS' ? `CS ${format} ${batch}`.trim().slice(0, 100) : code.slice(0, 100);
   let group;
   try {
     group = await client.groupCreate(name, owners);
@@ -128,7 +133,7 @@ async function autoCreateSessionGroup(client, all, payload) {
     day: payload.slotDate,
     gameMode,
     groupJid,
-    label: `${code} ${payload.slotDate} ${slotTime}`.trim(),
+    label: `${code} ${payload.slotDate}${gameMode === 'CS' ? '' : ` ${slotTime}`}`.trim(),
     capacity: payload.scheduleCapacity,
   });
   await persist();
@@ -373,7 +378,9 @@ async function processWebRegistration(client, payload) {
 
 export async function handleWebRegistration(client, payload) {
   const cycleId = String(payload?.cycleId || '').trim();
-  const scheduleId = cycleSessionKey(cycleId, String(payload?.slotTime || '').trim()) || String(payload?.scheduleId || '').trim();
+  const scheduleId = String(payload?.gameMode || '').toUpperCase() === 'CS'
+    ? String(payload?.scheduleId || '').trim()
+    : (cycleSessionKey(cycleId, String(payload?.slotTime || '').trim()) || String(payload?.scheduleId || '').trim());
   const previous = sessionLocks.get(scheduleId) || Promise.resolve();
   let release;
   const current = new Promise((resolve) => { release = resolve; });
@@ -390,8 +397,8 @@ export async function handleWebRegistration(client, payload) {
 export function linkWebSession({ scheduleId, cycleId, slotTime, day, gameMode, groupJid, label, capacity }) {
   const all = sessions();
   const mode = String(gameMode || '').toUpperCase();
-  // Jadwal hasil siklus harian: tautkan ke ID siklus (tetap tiap hari), bukan ke jadwal hari ini
-  const key = String(cycleSessionKey(cycleId, slotTime) || cycleId || scheduleId || '').trim();
+  // CS ditautkan per scheduleId agar C1, C2, dan seterusnya punya grup sendiri.
+  const key = String(mode === 'CS' ? (scheduleId || '') : (cycleSessionKey(cycleId, slotTime) || cycleId || scheduleId || '')).trim();
   if (!key || !CAPACITY[mode]) throw new Error('Format: .webslot [scheduleId] [BR|CS]');
   const existing = all[key];
   if (existing && existing.groupJid !== groupJid) throw new Error('Siklus/jadwal ini sudah tertaut ke grup WhatsApp lain. Periksa sesi yang sudah ada sebelum mengubah pemetaan.');

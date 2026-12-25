@@ -254,12 +254,15 @@ export async function handleRegistrationText(naze, m, body, prefix, isCmd) {
 		// Satu pesan: gambar QRIS di header + detail pembayaran + tombol. Cadangan: gambar dengan caption.
 		const content = { title: 'PEMBAYARAN', text: lines.join('\n'), footer: 'Kode: ' + r.code, buttons };
 		if (qrImage) {
+			let sent;
 			try {
-				await naze.sendListMsg(m.chat, { ...content, image: qrImage }, messageOptions(m));
+				sent = await naze.sendListMsg(m.chat, { ...content, image: qrImage }, messageOptions(m));
 			} catch (error) {
 				console.error('[wa-register] pesan QRIS interaktif gagal, kirim gambar dengan caption:', error?.message || error);
-				await naze.sendMessage(m.chat, { image: qrImage, caption: lines.join('\n') + `\n\nCek status: ketik *${prefix}statusweb*` }, messageOptions(m));
+				sent = await naze.sendMessage(m.chat, { image: qrImage, caption: lines.join('\n') + `\n\nCek status: ketik *${prefix}statusweb*` }, messageOptions(m));
 			}
+			const sentId = typeof sent === 'string' ? sent : sent?.key?.id;
+			if (sentId && qr?.expiresAt) scheduleQrisExpiry(naze, m, { phone, code: r.code, teamName: r.teamName, expiresAt: qr.expiresAt, key: { remoteJid: m.chat, fromMe: true, id: sentId }, prefix });
 		} else {
 			await naze.sendListMsg(m.chat, content, messageOptions(m));
 		}
@@ -268,6 +271,27 @@ export async function handleRegistrationText(naze, m, body, prefix, isCmd) {
 		await m.reply(`❌ ${error.message}\n\nFlow masih aktif. Perbaiki data atau ketik *batal* untuk membatalkan, lalu kirim ulang.`);
 	}
 	return true;
+}
+
+// Setelah QRIS kedaluwarsa (batas 5 menit): hapus pesan QR untuk semua orang dan beri tahu harus daftar ulang.
+// Pesan tidak dihapus bila pendaftaran sudah dibayar atau sedang menunggu verifikasi.
+const PAID_STATUSES = new Set(['DITERIMA', 'MENUNGGU_VERIFIKASI']);
+function scheduleQrisExpiry(naze, m, { phone, code, teamName, expiresAt, key, prefix }) {
+	const delay = Math.max(1000, new Date(expiresAt).getTime() - Date.now() + 3000);
+	const timer = setTimeout(async () => {
+		try {
+			const data = await listWebsiteSchedules(phone);
+			const reg = (data.registrations || []).find((x) => x.code === code);
+			if (reg && PAID_STATUSES.has(reg.status)) return;
+		} catch (error) {
+			console.error('[wa-register] cek status sebelum hapus QRIS gagal:', error?.message || error);
+		}
+		try { await naze.sendMessage(key.remoteJid, { delete: key }); } catch (error) { console.error('[wa-register] gagal menghapus pesan QRIS:', error?.message || error); }
+		try {
+			await naze.sendMessage(key.remoteJid, { text: `⏰ *QRIS kedaluwarsa* — tim *${teamName}* (kode ${code})\n\nBatas pembayaran 5 menit sudah lewat, jadi pesan QR tadi saya hapus. *Jangan transfer lagi ke QR itu.*\nUntuk mendaftar, buat pendaftaran baru: ketik *${prefix}daftar*.\n\nKalau kamu sudah terlanjur bayar sebelum waktu habis, ketik *${prefix}statusweb* untuk mengecek.` });
+		} catch (error) { console.error('[wa-register] gagal mengirim info kedaluwarsa:', error?.message || error); }
+	}, delay);
+	timer.unref?.();
 }
 
 // Gambar QRIS dari isi QR (EMV) yang dikirim website; cadangan: unduh gambar dari URL QR gateway.

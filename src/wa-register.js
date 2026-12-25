@@ -220,27 +220,58 @@ export async function handleRegistrationText(naze, m, body, prefix, isCmd) {
 		const r = result.registration;
 		flows.delete(phone);
 		const payUrl = result.payment?.paymentUrl;
+		const qr = result.payment?.qr;
+		const qrImage = qr ? await buildQrisImage(qr) : null;
+		const hasPayment = Boolean(payUrl || qrImage);
+		const total = Number(qr?.total) || Number(r.fee);
+		const feeLine = qr && Number(qr.fee) > 0 ? ` (termasuk biaya layanan ${rupiah(qr.fee)})` : '';
+		const expiry = qr?.expiresAt ? new Date(qr.expiresAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' }).replace('.', ':') : null;
 		const lines = [
 			'✅ *Pendaftaran tersimpan*',
 			flow.mode === 'CS' ? `Tim: *${r.teamName}*` : `Tim: *${r.teamName}* (${r.representative})`,
 			`Jadwal: *${r.scheduleCode}* — ${r.slotDate}${r.gameMode === 'CS' ? '' : ` ${r.slotTime} WIB`}`,
 			`Biaya: *${rupiah(r.fee)}*`,
+			...(qrImage ? [`Total bayar: *${rupiah(total)}*${feeLine}`] : []),
 			`Kode pendaftaran: *${r.code}*`,
 			'',
-			payUrl
-				? `Bayar lewat *QRIS* dengan menekan tombol *Bayar QRIS* di bawah. Pembayaran terdeteksi otomatis, tidak perlu kirim bukti.`
-				: `⚠️ ${result.paymentError || 'Tautan pembayaran belum tersedia.'}\nBayar lewat website: https://warungft.my.id/daftar (kode ${r.code}).`,
+			qrImage
+				? `Scan *QRIS* di atas dengan aplikasi bank atau e-wallet${expiry ? `, berlaku sampai *${expiry} WIB*` : ''}. Pembayaran terdeteksi otomatis, tidak perlu kirim bukti.`
+				: payUrl
+					? 'Bayar lewat *QRIS* dengan menekan tombol *Bayar QRIS* di bawah. Pembayaran terdeteksi otomatis, tidak perlu kirim bukti.'
+					: `⚠️ ${result.paymentError || 'Tautan pembayaran belum tersedia.'}\nBayar lewat website: https://warungft.my.id/daftar (kode ${r.code}).`,
 			'⚡ Slot belum dibebankan ke kuota sebelum pembayaran. Bayar segera; bila sesi asal penuh saat pembayaran terverifikasi, sistem otomatis memindahkan ke sesi C2 berikutnya.',
 		];
 		const buttons = [];
-		if (payUrl) buttons.push({ name: 'cta_url', buttonParamsJson: { display_text: 'Bayar QRIS', url: payUrl, merchant_url: payUrl } });
+		if (!qrImage && payUrl) buttons.push({ name: 'cta_url', buttonParamsJson: { display_text: 'Bayar QRIS', url: payUrl, merchant_url: payUrl } });
 		buttons.push(quick('Cek status', `${prefix}statusweb`));
+		if (qrImage) await naze.sendMessage(m.chat, { image: qrImage, caption: `*QRIS pembayaran* — ${r.teamName}\nTotal: *${rupiah(total)}*` }, messageOptions(m));
 		await naze.sendListMsg(m.chat, { title: 'PEMBAYARAN', text: lines.join('\n'), footer: 'Kode: ' + r.code, buttons }, messageOptions(m));
 	} catch (error) {
 		console.error(`[wa-register] register gagal schedule=${flow.scheduleId}:`, error?.stack || error);
 		await m.reply(`❌ ${error.message}\n\nFlow masih aktif. Perbaiki data atau ketik *batal* untuk membatalkan, lalu kirim ulang.`);
 	}
 	return true;
+}
+
+// Gambar QRIS dari isi QR (EMV) yang dikirim website; cadangan: unduh gambar dari URL QR gateway.
+async function buildQrisImage(qr) {
+	try {
+		if (qr?.content) {
+			const QRCode = (await import('qrcode')).default;
+			return await QRCode.toBuffer(String(qr.content), { type: 'png', errorCorrectionLevel: 'M', margin: 4, width: 640 });
+		}
+	} catch (error) {
+		console.error('[wa-register] gagal membuat gambar QRIS dari isi QR:', error?.message || error);
+	}
+	try {
+		if (qr?.url && /^https:\/\//.test(qr.url)) {
+			const res = await fetch(qr.url, { signal: AbortSignal.timeout(10_000) });
+			if (res.ok) return Buffer.from(await res.arrayBuffer());
+		}
+	} catch (error) {
+		console.error('[wa-register] gagal mengunduh gambar QRIS:', error?.message || error);
+	}
+	return null;
 }
 
 // Foto setelah pendaftaran = bukti pembayaran. Mengembalikan true bila ditangani.

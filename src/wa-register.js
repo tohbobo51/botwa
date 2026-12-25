@@ -175,7 +175,7 @@ export async function chooseSchedule(naze, m, prefix, arg) {
 			'',
 			...(schedule.gameMode === 'CS'
 				? ['Sekarang kirim *nama tim* saja.', '', 'Contoh:', 'RRQ Hoshi']
-				: ['Sekarang kirim *nama tim* dan *nick perwakilan* dalam satu pesan, dipisah tanda |', '', 'Contoh:', 'RRQ Hoshi | Budi07']),
+				: ['Sekarang kirim *nama tim* dan *nama perwakilan* dalam satu pesan, dipisah tanda - (spasi boleh ada atau tidak)', '', 'Contoh:', 'RRQ Hoshi - Budi07', 'atau RRQHoshi-Budi07']),
 		].join('\n'),
 		footer: 'Batas waktu 10 menit',
 		buttons: [quick('Batal', `${prefix}regbatal`)],
@@ -207,9 +207,16 @@ export async function handleRegistrationText(naze, m, body, prefix, isCmd) {
 			return true;
 		}
 	} else {
-		const fields = body.split(/[|\n]/).map((v) => clean(v)).filter(Boolean);
+		// Format utama: NAMATEAM - NAMAPERWAKILAN (dengan atau tanpa spasi, pisah di tanda hubung terakhir).
+		// Pemisah lama | atau baris baru tetap diterima.
+		let fields;
+		if (/[|\n]/.test(body)) fields = body.split(/[|\n]/).map((v) => clean(v)).filter(Boolean);
+		else {
+			const cut = Math.max(body.lastIndexOf('-'), body.lastIndexOf('–'), body.lastIndexOf('—'));
+			fields = cut > 0 ? [clean(body.slice(0, cut)), clean(body.slice(cut + 1))].filter(Boolean) : [clean(body)];
+		}
 		if (fields.length !== 2 || fields[0].length < 3 || fields[0].length > 30 || fields[1].length < 2 || fields[1].length > 20) {
-			await m.reply('Format belum sesuai. Kirim: *NAMA TIM | NICK PERWAKILAN*\n(nama tim 3–30 karakter, nick 2–20 karakter)\nContoh: RRQ Hoshi | Budi07');
+			await m.reply('Format belum sesuai. Kirim: *NAMATEAM - NAMA PERWAKILAN*\n(nama tim 3–30 karakter, nama perwakilan 2–20 karakter; spasi di sekitar - boleh ada atau tidak)\nContoh: RRQ Hoshi - Budi07 atau RRQHoshi-Budi07');
 				return true;
 		}
 		[teamName, representative] = fields;

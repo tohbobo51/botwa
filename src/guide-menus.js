@@ -47,7 +47,7 @@ export function buildParticipantGuide(prefix = '.') {
 		'2. Di chat pribadi bot ketik *daftar* (tanpa titik).',
 		'3. Tekan tombol *Daftar BR* atau *Daftar CS*.',
 		'4. Pilih jadwal dari daftar. Sisa slot dan biaya tampil sama seperti di website.',
-		'5. Kirim *NAMA TIM | NICK PERWAKILAN*, contoh: RRQ Hoshi | Budi07',
+		'5. Kirim *NAMATEAM - NAMA PERWAKILAN*, contoh: RRQ Hoshi - Budi07 (tanpa spasi juga bisa: RRQHoshi-Budi07)',
 		'6. Bot menahan slotmu dan mengirim QRIS. Bayar sesuai biaya, lalu *kirim foto bukti pembayaran* di chat itu.',
 		'7. Admin memverifikasi. Setelah diterima, nomormu otomatis masuk ke grup sesi. Kalau tidak bisa ditambahkan, bot mengirim link undangan grup.',
 		'',
